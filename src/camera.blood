@@ -1,0 +1,154 @@
+namespace infinitzoom.camera
+
+pub const MIN_ZOOM: f64 = 0.01
+pub const MAX_ZOOM: f64 = 24.0
+priv const RHO: f64 = 1.35
+priv const SECONDS_PER_STEP: f64 = 0.42
+priv const SHORTEST_FLIGHT: f64 = 0.35
+priv const LONGEST_FLIGHT: f64 = 1.7
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct Area { pub x: f64 = 0.0, pub y: f64 = 0.0, pub w: f64 = 0.0, pub h: f64 = 0.0 }
+
+pub fn Area.center_x(a: Area) -> f64 { a.x + a.w / 2.0 }
+pub fn Area.center_y(a: Area) -> f64 { a.y + a.h / 2.0 }
+
+pub fn Area.contains(a: Area, x: f64, y: f64) -> bool {
+    x >= a.x && y >= a.y && x <= a.x + a.w && y <= a.y + a.h
+}
+
+pub fn Area.overlaps(a: Area, b: Area) -> bool {
+    a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+}
+
+pub fn Area.union(a: Area, b: Area) -> Area {
+    let x = std.num.min<f64>(a.x, b.x)
+    let y = std.num.min<f64>(a.y, b.y)
+    let right = std.num.max<f64>(a.x + a.w, b.x + b.w)
+    let bottom = std.num.max<f64>(a.y + a.h, b.y + b.h)
+    Area { x, y, w: right - x, h: bottom - y }
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct Camera { pub x: f64 = 0.0, pub y: f64 = 0.0, pub zoom: f64 = 1.0 }
+
+@derive(Copy, Eq, Show)
+pub struct Viewport {
+    pub w: f64 = 1280.0
+    pub h: f64 = 800.0
+    pub left: f64 = 0.0
+    pub top: f64 = 0.0
+    pub right: f64 = 0.0
+    pub bottom: f64 = 0.0
+}
+
+priv fn clamp_zoom(zoom: f64) -> f64 { std.num.clamp<f64>(zoom, MIN_ZOOM, MAX_ZOOM) }
+
+pub fn Camera.to_screen(c: Camera, view: Viewport, a: Area) -> Area {
+    Area {
+        x: (a.x - c.x) * c.zoom + view.w / 2.0
+        y: (a.y - c.y) * c.zoom + view.h / 2.0
+        w: a.w * c.zoom
+        h: a.h * c.zoom
+    }
+}
+
+pub fn Camera.world_x(c: Camera, view: Viewport, sx: f64) -> f64 { (sx - view.w / 2.0) / c.zoom + c.x }
+pub fn Camera.world_y(c: Camera, view: Viewport, sy: f64) -> f64 { (sy - view.h / 2.0) / c.zoom + c.y }
+
+pub fn Camera.panned(c: Camera, dx: f64, dy: f64) -> Camera {
+    Camera { x: c.x + dx / c.zoom, y: c.y + dy / c.zoom, zoom: c.zoom }
+}
+
+pub fn Camera.zoomed_at(c: Camera, view: Viewport, sx: f64, sy: f64, factor: f64) -> Camera {
+    if !std.f64.is_finite(factor) || factor <= 0.0 { return c }
+    let zoom = clamp_zoom(c.zoom * factor)
+    let wx = c.world_x(view, sx)
+    let wy = c.world_y(view, sy)
+    Camera { x: wx - (sx - view.w / 2.0) / zoom, y: wy - (sy - view.h / 2.0) / zoom, zoom }
+}
+
+pub fn framing(a: Area, view: Viewport) -> Camera {
+    let room_w = std.num.max<f64>(view.w - view.left - view.right, 40.0)
+    let room_h = std.num.max<f64>(view.h - view.top - view.bottom, 40.0)
+    let fit = std.num.min<f64>(room_w / std.num.max<f64>(a.w, 1.0), room_h / std.num.max<f64>(a.h, 1.0))
+    let zoom = clamp_zoom(fit)
+    let mid_x = view.left + room_w / 2.0
+    let mid_y = view.top + room_h / 2.0
+    Camera {
+        x: a.center_x() - (mid_x - view.w / 2.0) / zoom
+        y: a.center_y() - (mid_y - view.h / 2.0) / zoom
+        zoom
+    }
+}
+
+@derive(Copy, Show)
+pub struct Flight {
+    pub from: Camera
+    pub to: Camera
+    pub seconds: f64
+    priv span: f64
+    priv path: f64
+    priv r0: f64
+    priv view_w: f64
+}
+
+priv fn asinh(x: f64) -> f64 {
+    let size = std.f64.ln(std.f64.abs(x) + std.f64.sqrt(x * x + 1.0))
+    if x < 0.0 { -size } else { size }
+}
+priv fn cosh(x: f64) -> f64 { (std.f64.exp(x) + std.f64.exp(-x)) / 2.0 }
+priv fn sinh(x: f64) -> f64 { (std.f64.exp(x) - std.f64.exp(-x)) / 2.0 }
+
+priv fn eased(t: f64) -> f64 {
+    if t < 0.5 { 4.0 * t * t * t } else {
+        let back = 2.0 - 2.0 * t
+        1.0 - back * back * back / 2.0
+    }
+}
+
+pub fn Flight.plan(from: Camera, to: Camera, view: Viewport) -> Flight {
+    let w0 = view.w / from.zoom
+    let w1 = view.w / to.zoom
+    let dx = to.x - from.x
+    let dy = to.y - from.y
+    let span = std.f64.sqrt(dx * dx + dy * dy)
+    let straight = span < 0.0001 * std.num.min<f64>(w0, w1)
+    let rho2 = RHO * RHO
+    let (path, r0): (f64, f64) = if straight {
+        (std.f64.abs(std.f64.ln(w1 / w0)) / RHO, 0.0)
+    } else {
+        let grow = w1 * w1 - w0 * w0
+        let reach = rho2 * rho2 * span * span
+        let a = -asinh((grow + reach) / (2.0 * w0 * rho2 * span))
+        let b = -asinh((grow - reach) / (2.0 * w1 * rho2 * span))
+        ((b - a) / RHO, a)
+    }
+    let seconds = if path < 0.0005 { 0.0 } else {
+        std.num.clamp<f64>(path * SECONDS_PER_STEP, SHORTEST_FLIGHT, LONGEST_FLIGHT)
+    }
+    Flight { from, to, seconds, span: if straight { 0.0 } else { span }, path, r0, view_w: view.w }
+}
+
+pub fn Flight.at(f: Flight, elapsed: f64) -> Camera {
+    if f.seconds <= 0.0 || elapsed >= f.seconds { return f.to }
+    if elapsed <= 0.0 { return f.from }
+    let s = eased(elapsed / f.seconds) * f.path
+    let w0 = f.view_w / f.from.zoom
+    if f.span == 0.0 {
+        let sign = if f.to.zoom < f.from.zoom { 1.0 } else { -1.0 }
+        let w = w0 * std.f64.exp(sign * RHO * s)
+        return Camera { x: f.from.x, y: f.from.y, zoom: f.view_w / w }
+    }
+    let c0 = cosh(f.r0)
+    let r = RHO * s + f.r0
+    let gone = w0 / (RHO * RHO) * (c0 * sinh(r) / cosh(r) - sinh(f.r0)) / f.span
+    let w = w0 * c0 / cosh(r)
+    Camera {
+        x: f.from.x + (f.to.x - f.from.x) * gone
+        y: f.from.y + (f.to.y - f.from.y) * gone
+        zoom: f.view_w / w
+    }
+}
+
+pub fn Flight.done(f: Flight, elapsed: f64) -> bool { elapsed >= f.seconds }

@@ -1,0 +1,261 @@
+namespace infinitzoom.face
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Shape { Off, Circle, Square, Side, Full }
+
+@derive(Copy, Eq, Show)
+pub enum Control { Brightness, Contrast, Warmth, Color, Smooth, Vignette, Blur, Zoom, Across, Up, Size, Corners, Outline }
+
+@derive(Copy, Eq, Show)
+pub enum Order {
+    Show(Shape)
+    Style(u64)
+    NextStyle
+    Tune { control: Control, value: f64 }
+    Grow(bool)
+    Mirror
+    Blur
+    Panel
+    Reset
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct Tone {
+    pub brightness: f64 = 0.0
+    pub contrast: f64 = 0.0
+    pub warmth: f64 = 0.0
+    pub color: f64 = 0.0
+    pub smooth: f64 = 0.0
+    pub vignette: f64 = 0.0
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct Settings {
+    pub home: Shape = .Circle
+    pub tone: Tone = Tone {}
+    pub blur: f64 = 0.0
+    pub zoom: f64 = 1.0
+    pub across: f64 = 0.0
+    pub up: f64 = 0.0
+    pub size: f64 = 0.26
+    pub corners: f64 = 0.2
+    pub outline: f64 = 3.0
+    pub mirrored: bool = true
+}
+
+pub struct Style { pub name: str, pub tone: Tone }
+
+pub const SIDE_SHARE: f64 = 0.28
+priv const BLUR_ON: f64 = 0.6
+priv const SIZE_STEP: f64 = 0.04
+priv const STYLE_CODES: u64 = 20
+priv const CONTROL_CODES: u64 = 40
+priv const MIRROR_CODE: u64 = 60
+priv const BLUR_CODE: u64 = 61
+priv const PANEL_CODE: u64 = 62
+priv const RESET_CODE: u64 = 63
+priv const CONTROLS: [Control; 13] = [.Brightness, .Contrast, .Warmth, .Color, .Smooth, .Vignette, .Blur, .Zoom, .Across, .Up, .Size, .Corners, .Outline]
+
+pub fn styles() -> Vec<Style> {
+    [
+        Style { name: "Natural", tone: Tone {} },
+        Style { name: "Bright", tone: Tone { brightness: 0.35, contrast: 0.1, warmth: 0.05, color: 0.08 } },
+        Style { name: "Warm", tone: Tone { brightness: 0.1, contrast: 0.05, warmth: 0.45, color: 0.1 } },
+        Style { name: "Cool", tone: Tone { brightness: 0.08, contrast: 0.12, warmth: -0.4 } },
+        Style { name: "Soft", tone: Tone { brightness: 0.2, contrast: -0.2, warmth: 0.12, color: -0.08, smooth: 0.6 } },
+        Style { name: "Vivid", tone: Tone { brightness: 0.05, contrast: 0.3, color: 0.4 } },
+        Style { name: "Cinema", tone: Tone { brightness: -0.1, contrast: 0.4, warmth: 0.15, color: -0.2, vignette: 0.6 } },
+        Style { name: "Mono", tone: Tone { contrast: 0.25, color: -1.0, vignette: 0.3 } },
+    ]
+}
+
+pub fn Shape.floats(s: Shape) -> bool { s is .Circle | .Square }
+
+pub fn Shape.next(s: Shape) -> Shape {
+    match s { .Off => Shape.Circle, .Circle => Shape.Square, .Square => Shape.Side, .Side => Shape.Full, .Full => Shape.Circle }
+}
+
+pub fn Shape.code(s: Shape) -> u64 {
+    match s { .Off => 0, .Circle => 1, .Square => 2, .Side => 3, .Full => 4 }
+}
+
+pub fn Shape.label(s: Shape) -> str {
+    match s { .Off => "off", .Circle => "circle", .Square => "square", .Side => "side", .Full => "full screen" }
+}
+
+pub fn Settings.asked(s: Settings, now: Shape, wanted: Shape) -> Shape {
+    if now is .Full && wanted is .Full { s.home } else { wanted }
+}
+
+pub fn Settings.shown(s: Settings, shape: Shape) -> Settings {
+    if shape is .Off | .Full { s } else { Settings { home: shape, ..s } }
+}
+
+pub fn Control.range(c: Control) -> (f64, f64) {
+    match c {
+        .Brightness | .Contrast | .Warmth | .Color | .Across | .Up => (-1.0, 1.0)
+        .Smooth | .Vignette | .Blur | .Corners => (0.0, 1.0)
+        .Zoom => (1.0, 3.0)
+        .Size => (0.14, 0.7)
+        .Outline => (0.0, 10.0)
+    }
+}
+
+pub fn Settings.value(s: Settings, c: Control) -> f64 {
+    match c {
+        .Brightness => s.tone.brightness
+        .Contrast => s.tone.contrast
+        .Warmth => s.tone.warmth
+        .Color => s.tone.color
+        .Smooth => s.tone.smooth
+        .Vignette => s.tone.vignette
+        .Blur => s.blur
+        .Zoom => s.zoom
+        .Across => s.across
+        .Up => s.up
+        .Size => s.size
+        .Corners => s.corners
+        .Outline => s.outline
+    }
+}
+
+pub fn Settings.tuned(s: Settings, c: Control, value: f64) -> Settings {
+    if !std.f64.is_finite(value) { return s }
+    let limits = c.range()
+    let v = std.num.clamp<f64>(value, limits.0, limits.1)
+    match c {
+        .Brightness => Settings { tone: Tone { brightness: v, ..s.tone }, ..s }
+        .Contrast => Settings { tone: Tone { contrast: v, ..s.tone }, ..s }
+        .Warmth => Settings { tone: Tone { warmth: v, ..s.tone }, ..s }
+        .Color => Settings { tone: Tone { color: v, ..s.tone }, ..s }
+        .Smooth => Settings { tone: Tone { smooth: v, ..s.tone }, ..s }
+        .Vignette => Settings { tone: Tone { vignette: v, ..s.tone }, ..s }
+        .Blur => Settings { blur: v, ..s }
+        .Zoom => Settings { zoom: v, ..s }
+        .Across => Settings { across: v, ..s }
+        .Up => Settings { up: v, ..s }
+        .Size => Settings { size: v, ..s }
+        .Corners => Settings { corners: v, ..s }
+        .Outline => Settings { outline: v, ..s }
+    }
+}
+
+pub fn Settings.settled(s: Settings) -> Settings {
+    let safe = Settings { home: if s.home is .Off | .Full { Shape.Circle } else { s.home }, mirrored: s.mirrored }
+    for c in CONTROLS { safe = safe.tuned(c, s.value(c)) }
+    safe
+}
+
+pub fn Settings.style(s: Settings) -> Option<u64> {
+    let all = styles()
+    for i in 0..all.len() { if all[i].tone == s.tone { return .Some(i) } }
+    .None
+}
+
+pub fn Settings.styled(s: Settings, index: u64) -> Settings {
+    let all = styles()
+    if index < all.len() { Settings { tone: all[index].tone, ..s } } else { s }
+}
+
+pub fn Settings.next_style(s: Settings) -> Settings {
+    let at = if s.style() is .Some(i) { (i + 1) % styles().len() } else { 0 }
+    s.styled(at)
+}
+
+pub fn Settings.style_name(s: Settings) -> str {
+    if s.style() is .Some(i) { styles()[i].name.clone() } else { "Custom" }
+}
+
+pub fn Settings.grown(s: Settings, bigger: bool) -> Settings {
+    s.tuned(.Size, s.size + if bigger { SIZE_STEP } else { -SIZE_STEP })
+}
+
+pub fn Settings.blur_switched(s: Settings) -> Settings { Settings { blur: if s.blur > 0.0 { 0.0 } else { BLUR_ON }, ..s } }
+pub fn Settings.flipped(s: Settings) -> Settings { Settings { mirrored: !s.mirrored, ..s } }
+pub fn Settings.fresh(s: Settings) -> Settings { Settings { home: s.home } }
+
+pub fn Settings.numbers(s: Settings) -> Vec<f64> {
+    let all: Vec<f64> = []
+    for c in CONTROLS { all.push(s.value(c)) }
+    all.push(if s.mirrored { 1.0 } else { 0.0 })
+    all
+}
+
+pub fn read(code: u64, value: f64) -> Option<Order> {
+    match code {
+        0 => return .Some(.Show(.Off))
+        1 => return .Some(.Show(.Circle))
+        2 => return .Some(.Show(.Square))
+        3 => return .Some(.Show(.Side))
+        4 => return .Some(.Show(.Full))
+        60 => return .Some(.Mirror)
+        61 => return .Some(.Blur)
+        62 => return .Some(.Panel)
+        63 => return .Some(.Reset)
+        _ => ()
+    }
+    if code >= STYLE_CODES && code < STYLE_CODES + styles().len() { return .Some(.Style(code - STYLE_CODES)) }
+    if code >= CONTROL_CODES && code < CONTROL_CODES + CONTROLS.len { return .Some(.Tune { control: CONTROLS[code - CONTROL_CODES], value }) }
+    .None
+}
+
+priv fn flag(on: bool) -> str { if on { "1" } else { "0" } }
+
+priv fn item(code: u64, label: str, on: bool, key: str) -> str { "item\t$code\t$label\t${flag(on)}\t$key" }
+
+pub fn menu(s: Settings, shape: Shape, panel_open: bool) -> str { menu_on(infinitzoom.host.os(), s, shape, panel_open) }
+
+pub fn menu_on(on: std.os.Os, s: Settings, shape: Shape, panel_open: bool) -> str {
+    let rows: Vec<str> = [
+        item(1, "Circle", shape is .Circle, "1"),
+        item(2, "Square", shape is .Square, "2"),
+        item(3, "Side panel", shape is .Side, "3"),
+        item(4, "Full screen", shape is .Full, "4"),
+        "line",
+        "open\tLook: ${s.style_name()}",
+    ]
+    let all = styles()
+    for i in 0..all.len() { rows.push(item(STYLE_CODES + i, all[i].name, s.style() == .Some(i), "")) }
+    rows.push("close")
+    if infinitzoom.host.finds_people(on) { rows.push(item(BLUR_CODE, "Blur background", s.blur > 0.0, "b")) }
+    rows.push(item(MIRROR_CODE, "Mirror", s.mirrored, ""))
+    rows.push(item(PANEL_CODE, "Adjust look...", panel_open, "V"))
+    rows.push("line")
+    rows.push(item(0, "Turn camera off", false, "C"))
+    std.text.join(rows, "\n")
+}
+
+priv fn slider(s: Settings, c: Control, label: str, usable: bool) -> str {
+    let place: u64 = 0
+    for i in 0..CONTROLS.len { if CONTROLS[i] == c { place = i } }
+    let limits = c.range()
+    "slider\t${CONTROL_CODES + place}\t$label\t${limits.0}\t${limits.1}\t${s.value(c)}\t${flag(usable)}"
+}
+
+pub fn panel(s: Settings, shape: Shape) -> str { panel_on(infinitzoom.host.os(), s, shape) }
+
+pub fn panel_on(on: std.os.Os, s: Settings, shape: Shape) -> str {
+    let rows: Vec<str> = ["head\tLook"]
+    let all = styles()
+    for i in 0..all.len() { rows.push("choice\t${STYLE_CODES + i}\t${all[i].name}\t${flag(s.style() == .Some(i))}") }
+    rows.push(slider(s, .Brightness, "Brightness", true))
+    rows.push(slider(s, .Contrast, "Contrast", true))
+    rows.push(slider(s, .Warmth, "Warmth", true))
+    rows.push(slider(s, .Color, "Color", true))
+    rows.push(slider(s, .Smooth, "Smooth skin", true))
+    rows.push(slider(s, .Vignette, "Dark edges", true))
+    if infinitzoom.host.finds_people(on) { rows.push(slider(s, .Blur, "Blur background", true)) }
+    rows.push("head\tFraming")
+    rows.push(slider(s, .Zoom, "Zoom", true))
+    rows.push(slider(s, .Across, "Left and right", s.zoom > 1.01 || !(shape is .Full)))
+    rows.push(slider(s, .Up, "Up and down", s.zoom > 1.01))
+    rows.push("switch\t$MIRROR_CODE\tMirror\t${flag(s.mirrored)}")
+    if shape.floats() {
+        rows.push("head\tShape")
+        rows.push(slider(s, .Size, "Size", true))
+        if shape is .Square { rows.push(slider(s, .Corners, "Round corners", true)) }
+        rows.push(slider(s, .Outline, "Outline", true))
+    }
+    rows.push("button\t$RESET_CODE\tReset everything")
+    std.text.join(rows, "\n")
+}

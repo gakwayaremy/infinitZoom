@@ -1,0 +1,209 @@
+namespace infinitzoom.agent_tests
+
+priv fn note(mut b: infinitzoom.board.Board, body: str) -> u64 {
+    b.add(.Note, infinitzoom.camera.Area { x: 0.0, y: 0.0, w: 440.0, h: 300.0 }, "", body)
+}
+
+priv fn section(mut b: infinitzoom.board.Board, title: str) -> u64 {
+    b.add(.Section, infinitzoom.camera.Area { x: 0.0, y: 0.0, w: 640.0, h: 420.0 }, title, "")
+}
+
+priv fn two_sections() -> infinitzoom.board.Board {
+    let b = infinitzoom.board.Board {}
+    let one = section(mut b, "One")
+    let a1 = note(mut b, "a1")
+    let a2 = note(mut b, "a2")
+    let two = section(mut b, "Two")
+    let b1 = note(mut b, "b1")
+    let plan: Vec<infinitzoom.lesson.Group> = [
+        infinitzoom.lesson.Group { section: .Some(one), cards: [a1, a2] },
+        infinitzoom.lesson.Group { section: .Some(two), cards: [b1] },
+    ]
+    infinitzoom.lesson.arrange(mut b, plan, 0.0, 0.0)
+    b
+}
+
+priv fn no_overlaps(b: infinitzoom.board.Board) -> bool {
+    for i in 0..b.items.len() {
+        for j in i + 1..b.items.len() {
+            let same_kind = (b.items[i].kind is .Section) == (b.items[j].kind is .Section)
+            if same_kind && b.items[i].area.overlaps(b.items[j].area) { return false }
+        }
+    }
+    true
+}
+
+test "a plan puts every card inside its own section" {
+    let b = two_sections()
+    assert infinitzoom.lesson.section_of(b, 2) == .Some(1)
+    assert infinitzoom.lesson.section_of(b, 3) == .Some(1)
+    assert infinitzoom.lesson.section_of(b, 5) == .Some(4)
+    assert no_overlaps(b)
+}
+
+test "adding cards to a section grows it and moves its neighbours" (seed: u64, mut t: std.Tape) {
+    let b = two_sections()
+    let third = section(mut b, "Three")
+    let wide: Vec<u64> = []
+    for _n in 0..3u64 { wide.push(note(mut b, "wide")) }
+    let plan: Vec<infinitzoom.lesson.Group> = [
+        infinitzoom.lesson.Group { section: .Some(1), cards: [2] },
+        infinitzoom.lesson.Group { section: .Some(third), cards: wide.clone() },
+        infinitzoom.lesson.Group { section: .Some(4), cards: [3, 5] },
+    ]
+    infinitzoom.lesson.arrange(mut b, plan, 0.0, 0.0)
+    for _round in 0..4u64 {
+        let more: Vec<u64> = []
+        for _n in 0..1 + t.pick(5) { more.push(note(mut b, "new")) }
+        let pick = t.pick(3)
+        let home: u64 = if pick == 0 { 1 } else if pick == 1 { 4 } else { third }
+        infinitzoom.lesson.put_in_section(mut b, home, more)
+        for id in more { assert infinitzoom.lesson.section_of(b, id) == .Some(home) }
+        assert no_overlaps(b)
+    }
+    assert infinitzoom.lesson.section_of(b, 2) == .Some(1)
+    assert infinitzoom.lesson.section_of(b, 3) == .Some(4)
+    for id in wide { assert infinitzoom.lesson.section_of(b, id) == .Some(third) }
+}
+
+test "tidying keeps every card and its section" {
+    let b = two_sections()
+    let loose = note(mut b, "loose")
+    b.shift([loose], 5000.0, 5000.0)
+    let before = b.items.len()
+    let plan = infinitzoom.lesson.groups(b)
+    infinitzoom.lesson.arrange(mut b, plan, 0.0, 0.0)
+    assert b.items.len() == before
+    assert infinitzoom.lesson.section_of(b, loose) == .None
+    assert infinitzoom.lesson.section_of(b, 3) == .Some(1)
+    assert no_overlaps(b)
+}
+
+test "moving a card changes only its place in the running order" {
+    let b = two_sections()
+    infinitzoom.lesson.put_after(mut b, [5], .Some(2))
+    let order: Vec<u64> = []
+    for item in b.items { order.push(item.id) }
+    assert order == [1, 2, 5, 3, 4]
+    infinitzoom.lesson.put_after(mut b, [3], .None)
+    assert b.items[0].id == 3 && b.items.len() == 5
+}
+
+test "a note splits into heading and text and back" {
+    let parts = infinitzoom.lesson.note_parts("Title\n- one\n- two")
+    assert parts.0 == "Title" && parts.1 == "- one\n- two"
+    assert infinitzoom.lesson.note_body("Title", "- one\n- two") == "Title\n- one\n- two"
+    assert infinitzoom.lesson.note_body("A\nB", "") == "A B"
+    assert infinitzoom.lesson.bullets("- not a bullet\n- one\n* two\nthree") == 2
+}
+
+test "time comes from the plan, then the clip, then the script" {
+    let b = two_sections()
+    b.items[1].script = "one two three four five"
+    assert infinitzoom.lesson.spoken_seconds(b.items[1]) == 2.0
+    b.items[1].starts = 3.0
+    b.items[1].ends = 10.0
+    assert infinitzoom.lesson.spoken_seconds(b.items[1]) == 7.0
+    b.items[1].seconds = 40.0
+    assert infinitzoom.lesson.total_seconds(b) == 40.0
+}
+
+test "undo knows whose change comes next" {
+    let h = infinitzoom.board.History.new()
+    let b = two_sections()
+    h.remember(b.clone(), "Claude")
+    assert h.last_by() == "Claude"
+    b.name = "From Claude"
+    h.by_hand(b)
+    assert h.last_by() == ""
+    b.name = "Typed after"
+    h.by_hand(b)
+    assert h.undo(mut b) && b.name == "From Claude" && h.last_by() == "Claude"
+    assert h.undo(mut b) && b.name == "Untitled board" && h.last_by() == ""
+    h.remember(b.clone(), "Claude")
+    b.name = "Changed"
+    assert h.undo(mut b) && b.name == "Untitled board"
+    assert h.redo(mut b) && b.name == "Changed" && h.last_by() == "Claude"
+}
+
+test "boards saved before planning still open" {
+    let old = "{\"name\":\"Old\",\"next_id\":2,\"items\":[{\"id\":1,\"kind\":\"Note\",\"area\":{\"x\":0.0,\"y\":0.0,\"w\":440.0,\"h\":300.0},\"title\":\"\",\"body\":\"Hi\",\"tint\":0,\"level\":1}]}"
+    let b = std.json.decode<infinitzoom.board.Board>(old) ?? infinitzoom.board.Board {}
+    assert b.items.len() == 1 && b.goal == "" && b.items[0].needs == "" && !b.items[0].reveal
+}
+
+test "chapters start at zero, skip short stops and repeats" {
+    let marks: Vec<infinitzoom.timeline.Mark> = [
+        infinitzoom.timeline.Mark { at: 0.4, item: 1, title: "Welcome" },
+        infinitzoom.timeline.Mark { at: 4.0, item: 2, title: "Too soon" },
+        infinitzoom.timeline.Mark { at: 65.0, item: 3, title: "Setup" },
+        infinitzoom.timeline.Mark { at: 3700.0, item: 4, title: "Recap" },
+        infinitzoom.timeline.Mark { at: 3795.0, item: 5, title: "Bye" },
+    ]
+    assert infinitzoom.timeline.chapters(marks, 3800.0) == "0:00 Welcome\n1:05 Setup\n1:01:40 Recap"
+    assert infinitzoom.timeline.arrival(marks) == 3795.0
+    infinitzoom.timeline.cut(mut marks, 65.0)
+    assert marks.len() == 3 && infinitzoom.timeline.arrival(marks) == 65.0
+}
+
+test "captions break on sentences, pauses and length" {
+    let words = infinitzoom.timeline.read_words("0.0\t0.4\tHello\n0.5\t0.4\tthere.\n1.0\t0.3\tNext\nbroken line\n4.0\t0.5\tlater")
+    let made = infinitzoom.timeline.cues(words)
+    assert made.len() == 3
+    assert made[0].text == "Hello there." && made[1].text == "Next" && made[2].from == 4.0
+    assert infinitzoom.timeline.srt(made).starts_with("1\n00:00:00,000 --> 00:00:00,900\nHello there.\n")
+    assert infinitzoom.timeline.spoken(words) == "Hello there. Next later"
+}
+
+priv fn complaint(tool: str, args: str) -> str {
+    let schema = infinitzoom.tools.schema_of(tool) ?? std.json.Value.Null
+    let given = std.json.decode<std.json.Value>(args) ?? std.json.Value.Null
+    infinitzoom.tools.problem(given, schema, tool) ?? ""
+}
+
+test "the tool list is readable and explains mistakes" {
+    assert infinitzoom.tools.names().len() == 21
+    assert complaint("add_cards", "{\"cards\":[{\"title\":\"Hi\",\"seconds\":3}]}") == ""
+    assert complaint("add_cards", "{}") == "add_cards needs 'cards'."
+    assert complaint("add_cards", "{\"cards\":[{\"titel\":\"Hi\"}]}").starts_with("add_cards.cards[0] has no field 'titel'. It takes title, text")
+    assert complaint("add_cards", "{\"cards\":[{\"seconds\":-3}]}") == "add_cards.cards[0].seconds has to be a number, zero or more."
+    assert complaint("go_to", "{\"step\":\"sideways\"}") == "go_to.step has to be one of: next, previous, overview."
+    assert complaint("present", "{\"on\":\"yes\"}") == "present.on has to be true or false."
+    assert complaint("get_board", "[]") == "get_board has to be an object."
+}
+
+test "a file being copied is not something the person still has to supply" {
+    let b = two_sections()
+    b.items[1].needs = "a photo of the desk"
+    b.items[2].needs = infinitzoom.lesson.copying("clip.mp4")
+    let missing = infinitzoom.lesson.missing(b)
+    assert missing.len() == 1
+    assert missing[0].id == b.items[1].id
+    assert infinitzoom.lesson.still_needed(b) == 1
+}
+
+test "script minutes ignore the planned seconds" {
+    let b = two_sections()
+    b.items[1].script = "one two three four five"
+    let spoken = infinitzoom.lesson.script_seconds(b)
+    b.items[1].seconds = 300.0
+    assert infinitzoom.lesson.script_seconds(b) == spoken
+    assert infinitzoom.lesson.total_seconds(b) >= 300.0
+}
+
+test "a long source is cut in the board view and whole when asked for alone" {
+    let b = infinitzoom.board.Board {}
+    let long = std.text.repeat("<p>é</p>", 400)
+    let id = b.add(.Html, infinitzoom.camera.Area { x: 0.0, y: 0.0, w: 1280.0, h: 720.0 }, "Design", long)
+    let .Some(item) = b.item(id) else { assert false; return }
+    let short = infinitzoom.lesson.view_card(b, item)
+    assert short.kind == "html" && short.source.len() < 1700 && short.source.contains("Call get_board")
+    assert infinitzoom.lesson.view_whole_card(b, item).source == long
+    assert infinitzoom.lesson.markdown(b).contains("````html\n<p>")
+}
+
+test "the card fields take html, code and markdown" {
+    assert complaint("add_cards", "{\"cards\":[{\"html\":\"<h1>Hi</h1>\"},{\"code\":\"x\",\"language\":\"python\"},{\"markdown\":\"# Hi\"}]}") == ""
+    assert complaint("update_card", "{\"card\":\"1\",\"html\":\"<b>x</b>\"}") == ""
+    assert complaint("get_board", "{\"card\":\"1\"}") == ""
+}

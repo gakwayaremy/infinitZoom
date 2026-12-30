@@ -1,0 +1,273 @@
+namespace infinitzoom.board
+
+pub const SMALLEST_SIDE: f64 = 60.0
+pub const SECTION_MARGIN: f64 = 60.0
+pub const SECTION_HEAD: f64 = 90.0
+pub const GAP: f64 = 80.0
+priv const HISTORY: u64 = 100
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Kind { Note, Section, Image, Video, Website, Document, Html, Code, Markdown }
+
+@derive(Eq, Show, std.Json)
+pub struct Item {
+    pub id: u64
+    pub kind: Kind
+    pub area: infinitzoom.camera.Area
+    pub title: str = ""
+    pub body: str = ""
+    pub tint: u8 = 0u8
+    pub level: u64 = 0
+    pub script: str = ""
+    pub starts: f64 = 0.0
+    pub ends: f64 = 0.0
+    pub needs: str = ""
+    pub seconds: f64 = 0.0
+    pub reveal: bool = false
+    pub language: str = ""
+    pub folder: str = ""
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Board {
+    pub name: str = "Untitled board"
+    pub goal: str = ""
+    pub next_id: u64 = 1
+    pub items: Vec<Item> = []
+}
+
+pub fn Kind.label(k: Kind) -> str {
+    match k {
+        .Note => "Note"
+        .Section => "Section"
+        .Image => "Image"
+        .Video => "Video"
+        .Website => "Website"
+        .Document => "Document"
+        .Html => "HTML"
+        .Code => "Code"
+        .Markdown => "Markdown"
+    }
+}
+
+pub fn Kind.is_page(k: Kind) -> bool { k is .Website | .Document || k.is_written() }
+pub fn Kind.is_written(k: Kind) -> bool { k is .Html | .Code | .Markdown }
+pub fn Kind.keeps_shape(k: Kind) -> bool { k is .Image | .Video }
+
+pub fn Item.heading(i: Item) -> str {
+    let first = if i.kind is .Note { first_line(i.body) } else { i.title.trim() }
+    if !first.is_empty() { return first }
+    if i.kind is .Code { return "${infinitzoom.content.label_of(i.language)} code" }
+    let derived = infinitzoom.content.derived_title(i.kind, i.body)
+    if derived.is_empty() { i.kind.label() } else { derived }
+}
+
+priv fn first_line(text: str) -> str {
+    for line in text.lines() {
+        let clean = line.trim()
+        if !clean.is_empty() { return clean }
+    }
+    ""
+}
+
+pub fn Board.index_of(b: Board, id: u64) -> Option<u64> {
+    for i in 0..b.items.len() { if b.items[i].id == id { return .Some(i) } }
+    .None
+}
+
+pub fn Board.item(b: Board, id: u64) -> Option<Item> {
+    if b.index_of(id) is .Some(i) { .Some(b.items[i].clone()) } else { .None }
+}
+
+pub fn Board.top_level(b: Board) -> u64 {
+    let top: u64 = 0
+    for item in b.items { if item.level > top { top = item.level } }
+    top
+}
+
+pub const PLAIN_TINT: u8 = 4u8
+
+pub fn first_tint(kind: Kind) -> u8 {
+    match kind {
+        .Note | .Section | .Markdown => PLAIN_TINT
+        _ => 0u8
+    }
+}
+
+pub fn Board.add(mut b: Board, kind: Kind, area: infinitzoom.camera.Area, title: str, body: str) -> u64 {
+    let id = b.next_id
+    let level = b.top_level() + 1
+    b.next_id = id + 1
+    b.items.push(Item { id, kind, area, title: title.clone(), body: body.clone(), level, tint: first_tint(kind) })
+    id
+}
+
+pub fn Board.remove(mut b: Board, id: u64) -> bool {
+    let before = b.items.len()
+    b.items.retain({ item => item.id != id })
+    b.items.len() < before
+}
+
+pub fn Board.duplicate(mut b: Board, id: u64) -> Option<u64> {
+    let .Some(at) = b.index_of(id) else { return .None }
+    let copy = b.items[at].clone()
+    copy.id = b.next_id
+    copy.level = b.top_level() + 1
+    copy.area = infinitzoom.camera.Area { x: copy.area.x + 40.0, y: copy.area.y + 40.0, ..copy.area }
+    b.next_id += 1
+    let made = copy.id
+    b.items.insert(at + 1, move copy) ?? ()
+    .Some(made)
+}
+
+pub fn Board.raise(mut b: Board, id: u64) {
+    let top = b.top_level()
+    if b.index_of(id) is .Some(i) {
+        if b.items[i].level < top { b.items[i].level = top + 1 }
+    }
+}
+
+pub fn Board.carried_by(b: Board, id: u64) -> Vec<u64> {
+    let carried: Vec<u64> = [id]
+    let .Some(at) = b.index_of(id) else { return carried }
+    if !(b.items[at].kind is .Section) { return carried }
+    let zone = b.items[at].area
+    for item in b.items {
+        if item.id == id { continue }
+        let inside = zone.contains(item.area.center_x(), item.area.center_y())
+        let smaller = item.area.w * item.area.h < zone.w * zone.h
+        if inside && smaller { carried.push(item.id) }
+    }
+    carried
+}
+
+priv fn includes(ids: [u64], id: u64) -> bool {
+    for known in ids { if known == id { return true } }
+    false
+}
+
+pub fn Board.shift(mut b: Board, ids: [u64], dx: f64, dy: f64) {
+    for item in mut b.items {
+        if includes(ids, item.id) {
+            item.area = infinitzoom.camera.Area { x: item.area.x + dx, y: item.area.y + dy, ..item.area }
+        }
+    }
+}
+
+pub fn Board.resize(mut b: Board, id: u64, w: f64, h: f64) {
+    let .Some(i) = b.index_of(id) else { return }
+    let old = b.items[i].area
+    let new_w = std.num.max<f64>(w, SMALLEST_SIDE)
+    let new_h = if b.items[i].kind.keeps_shape() && old.w > 0.0 {
+        new_w * old.h / old.w
+    } else {
+        std.num.max<f64>(h, SMALLEST_SIDE)
+    }
+    b.items[i].area = infinitzoom.camera.Area { w: new_w, h: new_h, ..old }
+}
+
+pub fn Board.move_in_order(mut b: Board, id: u64, down: bool) -> bool {
+    let .Some(i) = b.index_of(id) else { return false }
+    if !down && i == 0 { return false }
+    if down && i + 1 >= b.items.len() { return false }
+    let other = if down { i + 1 } else { i - 1 }
+    b.items.swap(i, other)
+    true
+}
+
+pub fn Board.step_from(b: Board, id: Option<u64>, forward: bool) -> Option<u64> {
+    if b.items.is_empty() { return .None }
+    let last = b.items.len() - 1
+    let at = if id is .Some(known) { b.index_of(known) } else { Option<u64>.None }
+    let next = match at {
+        .None => if forward { 0 } else { last }
+        .Some(i) => if forward { std.num.min<u64>(i + 1, last) } else if i == 0 { 0 } else { i - 1 }
+    }
+    .Some(b.items[next].id)
+}
+
+pub fn Board.extent(b: Board) -> Option<infinitzoom.camera.Area> {
+    if b.items.is_empty() { return .None }
+    let whole = b.items[0].area
+    for item in b.items { whole = whole.union(item.area) }
+    .Some(whole)
+}
+
+pub fn Board.hit(b: Board, x: f64, y: f64) -> Option<u64> {
+    let best: Option<u64> = .None
+    let best_rank: (bool, u64) = (false, 0)
+    for item in b.items {
+        if !item.area.contains(x, y) { continue }
+        let card = !(item.kind is .Section)
+        let better = best is .None || (card && !best_rank.0) || (card == best_rank.0 && item.level >= best_rank.1)
+        if better {
+            best = .Some(item.id)
+            best_rank = (card, item.level)
+        }
+    }
+    best
+}
+
+pub fn Board.free_spot(b: Board, near: infinitzoom.camera.Area) -> infinitzoom.camera.Area {
+    let spot = near
+    for _try in 0..200u64 {
+        let blocked: Option<infinitzoom.camera.Area> = .None
+        for item in b.items {
+            if !(item.kind is .Section) && item.area.overlaps(spot) { blocked = .Some(item.area); break }
+        }
+        let .Some(wall) = blocked else { return spot }
+        spot = infinitzoom.camera.Area { x: wall.x + wall.w + GAP, ..spot }
+    }
+    spot
+}
+
+pub fn Board.section_around(b: Board, center: infinitzoom.camera.Area) -> infinitzoom.camera.Area {
+    let whole: Option<infinitzoom.camera.Area> = .None
+    for item in b.items {
+        if item.kind is .Section { continue }
+        if center.contains(item.area.center_x(), item.area.center_y()) {
+            whole = if whole is .Some(sofar) { .Some(sofar.union(item.area)) } else { .Some(item.area) }
+        }
+    }
+    let .Some(held) = whole else { return center }
+    infinitzoom.camera.Area {
+        x: held.x - SECTION_MARGIN
+        y: held.y - SECTION_HEAD - SECTION_MARGIN / 2.0
+        w: held.w + SECTION_MARGIN * 2.0
+        h: held.h + SECTION_HEAD + SECTION_MARGIN * 1.5
+    }
+}
+
+priv struct Step { board: Board, by: str }
+
+pub struct History { priv past: Vec<Step> = [], priv future: Vec<Step> = [] }
+
+pub fn History.new() -> History { History {} }
+
+pub fn History.remember(mut h: History, move before: Board, by: str) {
+    if h.past.len() >= HISTORY { let _ = h.past.try_remove(0) }
+    h.past.push(Step { board: move before, by: by.clone() })
+    h.future.clear()
+}
+
+pub fn History.last_by(h: History) -> str {
+    if h.past.is_empty() { "" } else { h.past[h.past.len() - 1].by.clone() }
+}
+
+pub fn History.by_hand(mut h: History, now: Board) {
+    if !h.last_by().is_empty() { h.remember(now.clone(), "") }
+}
+
+pub fn History.undo(mut h: History, mut now: Board) -> bool {
+    let earlier = h.past.pop() catch { NotFound {} => return false }
+    let by = earlier.by.clone()
+    h.future.push(Step { board: std.mem.replace(mut now, earlier.board.clone()), by })
+    true
+}
+
+pub fn History.redo(mut h: History, mut now: Board) -> bool {
+    let later = h.future.pop() catch { NotFound {} => return false }
+    let by = later.by.clone()
+    h.past.push(Step { board: std.mem.replace(mut now, later.board.clone()), by })
+    true
+}

@@ -1,0 +1,64 @@
+namespace infinitzoom.look
+
+pub const STAGE: u32 = 0x1B1B1B
+pub const GRID: u32 = 0x262626
+pub const PANEL: u32 = 0x262626
+pub const PANEL_LINE: u32 = 0x3A3A3A
+pub const INK: u32 = 0xF2F2F2
+pub const MUTED: u32 = 0xA3A3A3
+pub const ACCENT: u32 = 0x1668DC
+pub const ACCENT_INK: u32 = 0xFFFFFF
+pub const MARK: u32 = 0x6AB0FF
+pub const DANGER: u32 = 0xFF6B61
+pub const PAPER_INK: u32 = 0x1A1A1A
+pub const PAPERS: [u32; 5] = [0xFBE27A, 0xB9E3A6, 0xAFD3F7, 0xF7B3AA, 0xFFFFFF]
+pub const SECTION_INKS: [u32; 5] = [0xE8C545, 0x74C27F, 0x6FB1F0, 0xEE8277, 0xC8C8C8]
+
+pub const FACE_HEAD: u8 = 16u8
+pub const FACE_BODY: u8 = 17u8
+pub const FACE_STRONG: u8 = 18u8
+pub const FACE_ICONS: u8 = 19u8
+
+pub fn color(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
+pub fn faded(rgb: u32, alpha: f32) -> ui.Color { ui.Color.from_rgb(rgb, alpha) }
+
+pub fn words(size: f32, face: u8, rgb: u32) -> ui.Style {
+    ui.Style { font: ui.Font.sized(size, face), color: .Some(color(rgb)) }
+}
+
+pub fn icon(mut v: ui.View<infinitzoom.app.Msg>, key: str, name: str, box: f32, size: f32, weight: u8, rgb: u32) {
+    if infinitzoom.host.os() is .MacOs {
+        v.system_symbol(key, name, box, size, weight, .Color { color: color(rgb) })
+        return
+    }
+    let drawn = v.style(words(size * 1.25, FACE_ICONS, rgb))
+    v.row(key, ui.Box { w: .Fixed { pt: box }, h: .Fixed { pt: box }, align: .Center, justify: .Center }) { mut v =>
+        v.text("glyph", infinitzoom.icons.glyph(name), drawn)
+    }
+}
+
+pub fn panel(radius: f32) -> ui.Style {
+    ui.Style {
+        bg: .Some(color(PANEL))
+        border: .Some(color(PANEL_LINE))
+        border_w: 1.0
+        radius
+        overlay: true
+        shadow_blur: 24.0
+        shadow_dy: 8.0
+        shadow_alpha: 0.35
+    }
+}
+
+pub fn install_fonts(mut sh: ui.Window) -> bool needs { ui.WindowHost, infinitzoom.stage.Stage } {
+    let folder = infinitzoom.stage.font_folder()
+    let head = std.path.join(folder, "Playfair-SemiBold.ttf")
+    let body = std.path.join(folder, "Figtree-Regular.ttf")
+    let strong = std.path.join(folder, "Figtree-SemiBold.ttf")
+    infinitzoom.stage.Stage.fonts(std.bytes.of_str(head), std.bytes.of_str(body))
+    let a = sh.font(FACE_HEAD, head, 0u8)
+    let b = sh.font(FACE_BODY, body, 0u8)
+    let c = sh.font(FACE_STRONG, strong, 0u8)
+    let d = infinitzoom.host.os() is .MacOs || sh.font(FACE_ICONS, std.path.join(folder, "Icons.ttf"), 0u8)
+    a && b && c && d
+}

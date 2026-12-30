@@ -1,0 +1,96 @@
+namespace infinitzoom.timeline
+
+priv const SHORTEST_CHAPTER: f64 = 10.0
+priv const CUE_WORDS: u64 = 10
+priv const CUE_SECONDS: f64 = 5.0
+priv const PAUSE_SECONDS: f64 = 0.8
+
+@derive(Eq, Show)
+pub struct Mark { pub at: f64, pub item: u64, pub title: str }
+
+@derive(Eq, Show)
+pub struct Word { pub at: f64, pub length: f64, pub text: str }
+
+@derive(Eq, Show)
+pub struct Cue { pub from: f64, pub to: f64, pub text: str }
+
+pub fn arrival(marks: Vec<Mark>) -> f64 {
+    if marks.is_empty() { 0.0 } else { marks[marks.len() - 1].at }
+}
+
+pub fn cut(mut marks: Vec<Mark>, at: f64) { marks.retain({ mark => mark.at <= at }) }
+
+priv fn two(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+pub fn clock(seconds: f64) -> str {
+    let all = std.num.max<f64>(seconds, 0.0).to_u64()
+    if all >= 3600 { return "${all / 3600}:${two(all / 60 % 60)}:${two(all % 60)}" }
+    "${all / 60}:${two(all % 60)}"
+}
+
+pub fn chapters(marks: Vec<Mark>, length: f64) -> str {
+    let kept: Vec<Mark> = []
+    for mark in marks {
+        if mark.title.trim().is_empty() || length - mark.at < SHORTEST_CHAPTER && !kept.is_empty() { continue }
+        if kept.is_empty() { kept.push(Mark { at: 0.0, ..mark.clone() }); continue }
+        let last = kept.len() - 1
+        if mark.item == kept[last].item || mark.at - kept[last].at < SHORTEST_CHAPTER { continue }
+        kept.push(mark.clone())
+    }
+    let lines: Vec<str> = []
+    for mark in kept { lines.push("${clock(mark.at)} ${mark.title.trim()}") }
+    std.text.join(lines, "\n")
+}
+
+pub fn read_words(text: str) -> Vec<Word> {
+    let words: Vec<Word> = []
+    for line in text.split("\n") {
+        let parts = std.text.splitn(line, "\t", 3)
+        if parts.len() < 3 { continue }
+        let at = std.num.parse_f64(parts[0]) catch { _ => continue }
+        let length = std.num.parse_f64(parts[1]) catch { _ => continue }
+        words.push(Word { at, length, text: parts[2].clone() })
+    }
+    words
+}
+
+priv fn ends_sentence(text: str) -> bool { text.ends_with(".") || text.ends_with("?") || text.ends_with("!") }
+
+pub fn cues(words: Vec<Word>) -> Vec<Cue> {
+    let made: Vec<Cue> = []
+    let held: Vec<str> = []
+    let from: f64 = 0.0
+    let to: f64 = 0.0
+    for word in words {
+        let full = held.len() >= CUE_WORDS || word.at + word.length - from > CUE_SECONDS || word.at - to > PAUSE_SECONDS
+        let closed = !held.is_empty() && (full || ends_sentence(held[held.len() - 1]))
+        if closed {
+            made.push(Cue { from, to: std.num.min<f64>(to, word.at), text: std.text.join(held, " ") })
+            held.clear()
+        }
+        if held.is_empty() { from = word.at }
+        held.push(word.text.clone())
+        to = word.at + word.length
+    }
+    if !held.is_empty() { made.push(Cue { from, to, text: std.text.join(held, " ") }) }
+    made
+}
+
+priv fn stamp(seconds: f64) -> str {
+    let ms = std.f64.round(std.num.max<f64>(seconds, 0.0) * 1000.0).to_u64()
+    let part = ms % 1000
+    let pad = if part < 10 { "00" } else if part < 100 { "0" } else { "" }
+    "${two(ms / 3600000)}:${two(ms / 60000 % 60)}:${two(ms / 1000 % 60)},$pad$part"
+}
+
+pub fn srt(cues: Vec<Cue>) -> str {
+    let blocks: Vec<str> = []
+    for i in 0..cues.len() { blocks.push("${i + 1}\n${stamp(cues[i].from)} --> ${stamp(cues[i].to)}\n${cues[i].text}\n") }
+    std.text.join(blocks, "\n")
+}
+
+pub fn spoken(words: Vec<Word>) -> str {
+    let all: Vec<str> = []
+    for word in words { all.push(word.text.clone()) }
+    std.text.join(all, " ")
+}

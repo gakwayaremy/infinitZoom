@@ -1,0 +1,243 @@
+namespace infinitzoom.core_tests
+
+priv fn near(a: f64, b: f64) -> bool { std.f64.abs(a - b) < 0.001 * (1.0 + std.f64.abs(b)) }
+priv fn area(x: f64, y: f64, w: f64, h: f64) -> infinitzoom.camera.Area { infinitzoom.camera.Area { x, y, w, h } }
+priv const VIEW: infinitzoom.camera.Viewport = infinitzoom.camera.Viewport { w: 1000.0, h: 600.0 }
+
+test "zooming keeps the point under the pointer still" {
+    let cam = infinitzoom.camera.Camera { x: 40.0, y: -12.0, zoom: 0.8 }
+    let after = cam.zoomed_at(VIEW, 210.0, 480.0, 2.5)
+    assert near(after.world_x(VIEW, 210.0), cam.world_x(VIEW, 210.0))
+    assert near(after.world_y(VIEW, 480.0), cam.world_y(VIEW, 480.0))
+}
+
+test "zoom stops at its limits and ignores broken factors" {
+    let cam = infinitzoom.camera.Camera {}
+    assert cam.zoomed_at(VIEW, 0.0, 0.0, 1000000.0).zoom == infinitzoom.camera.MAX_ZOOM
+    assert cam.zoomed_at(VIEW, 0.0, 0.0, 0.0000001).zoom == infinitzoom.camera.MIN_ZOOM
+    assert cam.zoomed_at(VIEW, 0.0, 0.0, 0.0) == cam
+    assert cam.zoomed_at(VIEW, 0.0, 0.0, std.f64.ln(-1.0)) == cam
+}
+
+test "framing puts the card inside the free part of the window" {
+    let view = infinitzoom.camera.Viewport { w: 1000.0, h: 600.0, left: 300.0, top: 40.0, right: 20.0, bottom: 80.0 }
+    let card = area(5000.0, -900.0, 320.0, 200.0)
+    let seen = infinitzoom.camera.framing(card, view).to_screen(view, card)
+    assert seen.x >= 299.9 && seen.y >= 39.9
+    assert seen.x + seen.w <= 980.1 && seen.y + seen.h <= 520.1
+    assert near(seen.w, 680.0) || near(seen.h, 480.0)
+}
+
+test "a flight starts and lands exactly, and pulls back on the way" {
+    let from = infinitzoom.camera.Camera { x: 0.0, y: 0.0, zoom: 2.0 }
+    let to = infinitzoom.camera.Camera { x: 9000.0, y: 4000.0, zoom: 1.5 }
+    let flight = infinitzoom.camera.Flight.plan(from, to, VIEW)
+    assert flight.at(0.0) == from
+    assert flight.at(flight.seconds) == to
+    assert flight.at(flight.seconds / 2.0).zoom < 1.0
+    let close = flight.at(flight.seconds * 0.9999)
+    assert std.f64.abs(close.x - to.x) < 1.0 && near(close.zoom, to.zoom)
+}
+
+test "every flight stays finite" (seed: u64, mut t: std.Tape) {
+    let from = infinitzoom.camera.Camera { x: t.pick(200000).to_f64() - 100000.0, y: t.pick(200000).to_f64(), zoom: 0.01 + t.pick(2000).to_f64() / 100.0 }
+    let to = infinitzoom.camera.Camera { x: t.pick(200000).to_f64() - 100000.0, y: t.pick(200000).to_f64(), zoom: 0.01 + t.pick(2000).to_f64() / 100.0 }
+    let flight = infinitzoom.camera.Flight.plan(from, to, VIEW)
+    assert flight.seconds <= 1.7
+    for i in 0..21u64 {
+        let at = flight.at(flight.seconds * i.to_f64() / 20.0)
+        assert std.f64.is_finite(at.x) && std.f64.is_finite(at.y) && std.f64.is_finite(at.zoom)
+        assert at.zoom > 0.0
+    }
+    assert near(flight.at(flight.seconds * 0.99999).zoom, to.zoom)
+}
+
+test "flying to where we already are takes no time" {
+    let here = infinitzoom.camera.Camera { x: 3.0, y: 4.0, zoom: 1.0 }
+    assert infinitzoom.camera.Flight.plan(here, here, VIEW).seconds == 0.0
+}
+
+test "a section carries the cards inside it and nothing else" {
+    let b = infinitzoom.board.Board {}
+    let section = b.add(.Section, area(0.0, 0.0, 1000.0, 1000.0), "Lesson 1", "")
+    let inside = b.add(.Note, area(100.0, 100.0, 200.0, 200.0), "", "Hi")
+    let outside = b.add(.Note, area(3000.0, 100.0, 200.0, 200.0), "", "Bye")
+    b.shift(b.carried_by(section).view_of(), 50.0, -20.0)
+    assert (b.item(inside) ?? b.items[0].clone()).area == area(150.0, 80.0, 200.0, 200.0)
+    assert (b.item(outside) ?? b.items[0].clone()).area.x == 3000.0
+}
+
+test "a click finds the card on top, then the section behind" {
+    let b = infinitzoom.board.Board {}
+    let low = b.add(.Note, area(0.0, 0.0, 100.0, 100.0), "", "")
+    let high = b.add(.Image, area(50.0, 50.0, 100.0, 100.0), "", "")
+    let section = b.add(.Section, area(-50.0, -50.0, 400.0, 400.0), "", "")
+    assert b.hit(75.0, 75.0) == .Some(high)
+    b.raise(low)
+    assert b.hit(75.0, 75.0) == .Some(low)
+    assert b.hit(300.0, 300.0) == .Some(section)
+    assert b.hit(900.0, 0.0) is .None
+}
+
+test "stepping through the talk stops at both ends" {
+    let b = infinitzoom.board.Board {}
+    assert b.step_from(.None, true) is .None
+    let first = b.add(.Note, area(0.0, 0.0, 10.0, 10.0), "", "")
+    let second = b.add(.Note, area(0.0, 0.0, 10.0, 10.0), "", "")
+    assert b.step_from(.None, true) == .Some(first)
+    assert b.step_from(.Some(first), true) == .Some(second)
+    assert b.step_from(.Some(second), true) == .Some(second)
+    assert b.step_from(.Some(first), false) == .Some(first)
+    assert b.move_in_order(second, false)
+    assert b.items[0].id == second
+    assert !b.move_in_order(second, false)
+}
+
+test "pictures keep their shape when resized" {
+    let b = infinitzoom.board.Board {}
+    let picture = b.add(.Image, area(0.0, 0.0, 400.0, 200.0), "", "")
+    b.resize(picture, 800.0, 5.0)
+    assert b.items[0].area == area(0.0, 0.0, 800.0, 400.0)
+    b.resize(picture, -50.0, -50.0)
+    assert b.items[0].area.w == infinitzoom.board.SMALLEST_SIDE
+}
+
+test "undo and redo walk the same path" {
+    let b = infinitzoom.board.Board {}
+    let h = infinitzoom.board.History.new()
+    assert !h.undo(mut b)
+    h.remember(b.clone(), "")
+    let _ = b.add(.Note, area(0.0, 0.0, 10.0, 10.0), "", "one")
+    assert h.undo(mut b) && b.items.is_empty()
+    assert h.redo(mut b) && b.items.len() == 1
+    assert !h.redo(mut b)
+}
+
+test "new cards never land on top of old ones" {
+    let b = infinitzoom.board.Board {}
+    let _ = b.add(.Note, area(0.0, 0.0, 300.0, 300.0), "", "")
+    let spot = b.free_spot(area(10.0, 10.0, 300.0, 300.0))
+    assert !spot.overlaps(b.items[0].area)
+}
+
+test "pasted text is read the way a person means it" {
+    assert infinitzoom.link.read("https://github.com/a/b") == .Page("https://github.com/a/b")
+    assert infinitzoom.link.read("  youtube.com/watch?v=1 ") == .Page("https://youtube.com/watch?v=1")
+    assert infinitzoom.link.read("Remember to smile.") is .Words(_)
+    assert infinitzoom.link.read("hello") is .Words(_)
+    assert infinitzoom.link.read("me@example.com") is .Words(_)
+    assert infinitzoom.link.read("v1.2.3") is .Words(_)
+    assert infinitzoom.link.read("photo.png") is .Words(_)
+    assert infinitzoom.link.read("...") is .Words(_)
+    assert infinitzoom.link.read("") is .Words(_)
+}
+
+test "the address box takes sites, local servers and searches" {
+    assert infinitzoom.link.address("example.com") == .Some("https://example.com")
+    assert infinitzoom.link.address("localhost:3000") == .Some("http://localhost:3000")
+    assert infinitzoom.link.address("cute cats") == .Some("https://duckduckgo.com/?q=cute%20cats")
+    assert infinitzoom.link.address("   ") is .None
+    assert infinitzoom.link.site_name("https://www.example.com/a/b") == "example.com"
+    assert infinitzoom.link.site_name("nonsense") == "nonsense"
+}
+
+test "files are sorted by what they are" {
+    assert infinitzoom.link.kind_of_file("/a/B.JPG") == .Some(.Image)
+    assert infinitzoom.link.kind_of_file("/a/clip.mov") == .Some(.Video)
+    assert infinitzoom.link.kind_of_file("/a/slides.pdf") == .Some(.Document)
+    assert infinitzoom.link.kind_of_file("/a/app.exe") is .None
+    assert infinitzoom.link.file_name("/a/my clip.final.mov") == "my clip.final.mov"
+    assert infinitzoom.link.without_extension("my clip.final.mov") == "my clip.final"
+}
+
+test "a board survives saving and loading" {
+    provide { std.sys.MemFs } {
+        let b = infinitzoom.board.Board { name: "Café ☕ \"quotes\"" }
+        let _ = b.add(.Website, area(-10.5, 2.25, 1280.0, 800.0), "Site", "https://example.com/?a=1&b=2")
+        let _ = b.add(.Note, area(0.0, 0.0, 10.0, 10.0), "", "line one\nline two")
+        infinitzoom.library.save("/boards", "b1", b)?
+        assert infinitzoom.library.load("/boards", "b1")? == b
+        assert infinitzoom.library.entries("/boards").len() == 1
+    }
+}
+
+test "a damaged board is reported, not opened as empty" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/boards/bad")?
+        std.sys.write_text("/boards/bad/board.json", "{ oops")?
+        let refused = try { let _ = infinitzoom.library.load("/boards", "bad")?; false } catch { _ => true }
+        assert refused
+        assert infinitzoom.library.entries("/boards").is_empty()
+    }
+}
+
+test "new notes, tables and sections start plain, and code keeps the dark theme" {
+    let b = infinitzoom.board.Board {}
+    let room = infinitzoom.camera.Area { x: 0.0, y: 0.0, w: 100.0, h: 100.0 }
+    for kind in [infinitzoom.board.Kind.Note, infinitzoom.board.Kind.Section, infinitzoom.board.Kind.Markdown] {
+        let id = b.add(kind, room, "", "")
+        let .Some(made) = b.item(id) else { assert false; continue }
+        assert made.tint == infinitzoom.board.PLAIN_TINT
+    }
+    let code = b.add(.Code, room, "", "")
+    let .Some(made) = b.item(code) else { assert false; return }
+    assert made.tint == 0u8
+}
+
+test "the status bar counts cards and leaves sections out" {
+    let b = infinitzoom.board.Board {}
+    let room = infinitzoom.camera.Area { x: 0.0, y: 0.0, w: 100.0, h: 100.0 }
+    assert infinitzoom.lesson.counted(b, .None) == "No cards yet"
+    let section = b.add(.Section, room, "Part", "")
+    let first = b.add(.Note, room, "", "One")
+    assert infinitzoom.lesson.counted(b, .None) == "1 card"
+    let second = b.add(.Note, room, "", "Two")
+    assert infinitzoom.lesson.counted(b, .None) == "2 cards"
+    assert infinitzoom.lesson.counted(b, .Some(section)) == "2 cards"
+    assert infinitzoom.lesson.counted(b, .Some(first)) == "Card 1 of 2"
+    assert infinitzoom.lesson.counted(b, .Some(second)) == "Card 2 of 2"
+}
+
+test "the window is named after the board" {
+    assert infinitzoom.host.window_title(.MacOs, "Lighting") == "Lighting"
+    assert infinitzoom.host.window_title(.Linux, "Lighting") == "Lighting - infinitZoom"
+}
+
+test "the presenter outline marks the card on screen and what is behind and ahead" {
+    let b = infinitzoom.board.Board { name: "Lighting" }
+    let room = infinitzoom.camera.Area { x: 0.0, y: 0.0, w: 100.0, h: 100.0 }
+    let first = b.add(.Note, room, "", "One\ttab")
+    let second = b.add(.Note, room, "", "Two")
+    let third = b.add(.Note, room, "", "Three")
+    let rows = infinitzoom.guide.rows(b, .Some(second), true, false).split("\n")
+    assert rows[0] == "head\tTwo\tCard 2 of 3"
+    assert rows[1] == "stop\t$first\tOne tab\t2\t1"
+    assert rows[2] == "stop\t$second\tTwo\t1\t1"
+    assert rows[3] == "stop\t$third\tThree\t0\t1"
+    assert rows[4].ends_with("Camera\t1")
+    assert rows[5].ends_with("Script\t0")
+    assert infinitzoom.guide.rows(b, .None, false, false).starts_with("head\tLighting\t3 cards\n")
+}
+
+test "the presenter outline counts the time from the card on screen" {
+    let b = infinitzoom.board.Board {}
+    let room = infinitzoom.camera.Area { x: 0.0, y: 0.0, w: 100.0, h: 100.0 }
+    let first = b.add(.Note, room, "", "One")
+    let second = b.add(.Note, room, "", "Two")
+    assert infinitzoom.guide.remaining(b, .Some(first)) == ""
+    b.items[0].seconds = 120.0
+    b.items[1].seconds = 30.0
+    assert infinitzoom.guide.remaining(b, .None) == "about 3 min left"
+    assert infinitzoom.guide.remaining(b, .Some(first)) == "about 3 min left"
+    assert infinitzoom.guide.remaining(b, .Some(second)) == "under 1 min left"
+}
+
+test "presenter controls keep their codes apart from the camera and new cards" {
+    for order in [infinitzoom.guide.Order.Camera, infinitzoom.guide.Order.Script, infinitzoom.guide.Order.Outline, infinitzoom.guide.Order.Stop] {
+        let code = infinitzoom.guide.code(order)
+        assert infinitzoom.guide.read(code) == .Some(order)
+        assert infinitzoom.face.read(code, 0.0) is .None
+        assert infinitzoom.content.read(code) is .None
+    }
+    assert infinitzoom.guide.code(.Outline) == 302
+}

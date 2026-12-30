@@ -1,0 +1,404 @@
+namespace infinitzoom.lesson
+
+pub const NOTE_W: f64 = 440.0
+pub const NOTE_H: f64 = 300.0
+pub const MEDIA_W: f64 = 900.0
+pub const MEDIA_H: f64 = 563.0
+pub const PAGE_W: f64 = 1280.0
+pub const PAGE_H: f64 = 840.0
+priv const WORDS_PER_SECOND: f64 = 2.5
+priv const CARDS_ACROSS: u64 = 3
+priv const MOST_ACROSS: u64 = 4
+priv const SCREEN_SHAPE: f64 = 1.6
+priv const TITLE_ROOM: f64 = 170.0
+priv const SECTION_GAP: f64 = 200.0
+
+pub struct Group { pub section: Option<u64>, pub cards: Vec<u64> }
+
+@derive(Eq, Show, std.Json)
+pub struct CardView {
+    pub id: u64
+    pub kind: str
+    pub title: str
+    @std.Json(omit_empty) pub text: str = ""
+    @std.Json(omit_empty) pub source: str = ""
+    @std.Json(omit_empty) pub language: str = ""
+    @std.Json(omit_empty) pub url: str = ""
+    @std.Json(omit_empty) pub file: str = ""
+    @std.Json(omit_empty) pub script: str = ""
+    @std.Json(omit_empty) pub needs: str = ""
+    @std.Json(omit_empty) pub section: str = ""
+    @std.Json(omit_empty) pub seconds: Option<f64> = .None
+    @std.Json(omit_empty) pub clip_start: Option<f64> = .None
+    @std.Json(omit_empty) pub clip_end: Option<f64> = .None
+    @std.Json(omit_empty) pub reveal: Option<bool> = .None
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Missing { pub id: u64, pub title: str, pub needs: str }
+
+@derive(Eq, Show, std.Json)
+pub struct BoardView {
+    pub board: str
+    pub name: str
+    pub goal: str
+    pub minutes: f64
+    pub script_minutes: f64
+    pub still_needed: Vec<Missing>
+    pub running_order: Vec<CardView>
+}
+
+priv const SOURCE_SHOWN: u64 = 1500
+priv const COPYING: str = " is being copied"
+
+pub fn kind_name(kind: infinitzoom.board.Kind) -> str { std.text.ascii_lower_str(kind.label()) }
+
+pub fn note_parts(body: str) -> (str, str) {
+    let cut = body.find("\n") ?? body.len()
+    let rest = if cut < body.len() { body[cut + 1..body.len()].clone() } else { "" }
+    (body[0..cut].trim(), rest)
+}
+
+pub fn note_body(title: str, text: str) -> str {
+    let head = std.text.replace(title.trim(), "\n", " ")
+    if text.is_empty() { return head }
+    "$head\n$text"
+}
+
+pub fn bullets(body: str) -> u64 {
+    let count: u64 = 0
+    let head = true
+    for line in body.split("\n") {
+        if !head && (line.starts_with("- ") || line.starts_with("* ")) { count += 1 }
+        head = false
+    }
+    count
+}
+
+pub fn spoken_seconds(item: infinitzoom.board.Item) -> f64 {
+    if item.seconds > 0.0 { return item.seconds }
+    if item.ends > item.starts { return item.ends - item.starts }
+    std.text.split_whitespace(item.script).len().to_f64() / WORDS_PER_SECOND
+}
+
+pub fn script_seconds(b: infinitzoom.board.Board) -> f64 {
+    let words: u64 = 0
+    for item in b.items { words += std.text.split_whitespace(item.script).len() }
+    words.to_f64() / WORDS_PER_SECOND
+}
+
+pub fn minutes(seconds: f64) -> f64 { std.f64.round(seconds / 6.0) / 10.0 }
+
+pub fn total_seconds(b: infinitzoom.board.Board) -> f64 {
+    let all: f64 = 0.0
+    for item in b.items { all += spoken_seconds(item) }
+    all
+}
+
+pub fn counted(b: infinitzoom.board.Board, selected: Option<u64>) -> str {
+    let all: u64 = 0
+    let at: u64 = 0
+    for item in b.items {
+        if item.kind is .Section { continue }
+        all += 1
+        if selected == .Some(item.id) { at = all }
+    }
+    if all == 0 { return "No cards yet" }
+    if at > 0 { return "Card $at of $all" }
+    if all == 1 { "1 card" } else { "$all cards" }
+}
+
+pub fn length(b: infinitzoom.board.Board) -> str {
+    let seconds = total_seconds(b)
+    if seconds < 1.0 { "" } else if seconds < 60.0 { "Under 1 min" } else { "About ${std.f64.round(seconds / 60.0).to_u64()} min" }
+}
+
+pub fn copying(name: str) -> str { "$name$COPYING" }
+
+pub fn missing(b: infinitzoom.board.Board) -> Vec<Missing> {
+    let all: Vec<Missing> = []
+    for item in b.items {
+        if item.needs.is_empty() || item.needs.ends_with(COPYING) { continue }
+        all.push(Missing { id: item.id, title: item.heading(), needs: item.needs.clone() })
+    }
+    all
+}
+
+pub fn still_needed(b: infinitzoom.board.Board) -> u64 { missing(b).len() }
+
+pub fn section_of(b: infinitzoom.board.Board, id: u64) -> Option<u64> {
+    let .Some(card) = b.item(id) else { return .None }
+    if card.kind is .Section { return .None }
+    let best: Option<u64> = .None
+    let best_size: f64 = 0.0
+    for item in b.items {
+        if !(item.kind is .Section) || !item.area.contains(card.area.center_x(), card.area.center_y()) { continue }
+        let size = item.area.w * item.area.h
+        if best is .None || size < best_size { best = .Some(item.id); best_size = size }
+    }
+    best
+}
+
+pub fn groups(b: infinitzoom.board.Board) -> Vec<Group> {
+    let loose: Vec<u64> = []
+    let found: Vec<Group> = []
+    for item in b.items {
+        if item.kind is .Section { found.push(Group { section: .Some(item.id), cards: [] }) }
+    }
+    for item in b.items {
+        if item.kind is .Section { continue }
+        let home = section_of(b, item.id)
+        if home is .None { loose.push(item.id); continue }
+        for i in 0..found.len() { if found[i].section == home { found[i].cards.push(item.id) } }
+    }
+    if !loose.is_empty() { found.insert(0, Group { section: .None, cards: loose }) ?? () }
+    found
+}
+
+pub fn view_card(b: infinitzoom.board.Board, item: infinitzoom.board.Item) -> CardView {
+    let note = item.kind is .Note
+    let parts = note_parts(item.body)
+    let home = if section_of(b, item.id) is .Some(id) { if b.item(id) is .Some(section) { section.heading() } else { "" } } else { "" }
+    CardView {
+        id: item.id
+        kind: if !item.needs.is_empty() { "planned" } else { kind_name(item.kind) }
+        title: item.heading()
+        text: if note { parts.1 } else { "" }
+        source: if item.kind.is_written() { opening(item.body) } else { "" }
+        language: item.language.clone()
+        url: if item.kind is .Website { item.body.clone() } else { "" }
+        file: if item.kind is .Image | .Video | .Document { item.body.clone() } else { "" }
+        script: item.script.clone()
+        needs: item.needs.clone()
+        section: home
+        seconds: if item.seconds > 0.0 { .Some(item.seconds) } else { .None }
+        clip_start: if item.starts > 0.0 { .Some(item.starts) } else { .None }
+        clip_end: if item.ends > 0.0 { .Some(item.ends) } else { .None }
+        reveal: if item.reveal { .Some(true) } else { .None }
+    }
+}
+
+priv fn opening(body: str) -> str {
+    if body.len() <= SOURCE_SHOWN { return body.clone() }
+    "${body[0..body.floor_char_boundary(SOURCE_SHOWN)]}\n[The first part of ${body.len()} bytes. Call get_board with this card's id for all of it.]"
+}
+
+pub fn view_whole_card(b: infinitzoom.board.Board, item: infinitzoom.board.Item) -> CardView {
+    let shown = view_card(b, item)
+    if item.kind.is_written() { CardView { source: item.body.clone(), ..shown } } else { shown }
+}
+
+pub fn view(id: str, b: infinitzoom.board.Board) -> BoardView {
+    let rows: Vec<CardView> = []
+    for item in b.items { rows.push(view_card(b, item)) }
+    BoardView {
+        board: id.clone()
+        name: b.name.clone()
+        goal: b.goal.clone()
+        minutes: minutes(total_seconds(b))
+        script_minutes: minutes(script_seconds(b))
+        still_needed: missing(b)
+        running_order: rows
+    }
+}
+
+pub fn markdown(b: infinitzoom.board.Board) -> str {
+    let out: Vec<str> = ["# ${b.name}"]
+    if !b.goal.is_empty() { out.push("\nGoal: ${b.goal}") }
+    for item in b.items {
+        if item.kind is .Section { out.push("\n## ${item.heading()}"); continue }
+        out.push("\n### ${item.heading()}\n")
+        if item.kind is .Note {
+            let rest = note_parts(item.body).1
+            if !rest.trim().is_empty() { out.push(rest.trim()) }
+        } else if item.kind is .Markdown {
+            out.push(item.body.trim())
+        } else if item.kind is .Html | .Code {
+            let word = if item.kind is .Html { "html" } else { item.language.clone() }
+            out.push("````$word\n${item.body.trim()}\n````")
+        } else {
+            out.push("${item.kind.label()}: ${item.body}")
+        }
+        if !item.needs.is_empty() { out.push("\nStill needed: ${item.needs}") }
+        if !item.script.trim().is_empty() { out.push("\nScript: ${item.script.trim()}") }
+    }
+    std.text.join(out, "\n")
+}
+
+priv fn tallest(b: infinitzoom.board.Board, ids: [u64]) -> f64 {
+    let most: f64 = 0.0
+    for id in ids { if b.item(id) is .Some(item) { most = std.num.max<f64>(most, item.area.h) } }
+    most
+}
+
+priv fn place(mut b: infinitzoom.board.Board, id: u64, x: f64, y: f64) {
+    if b.index_of(id) is .Some(i) { b.items[i].area = infinitzoom.camera.Area { x, y, ..b.items[i].area } }
+}
+
+pub fn lay_rows(mut b: infinitzoom.board.Board, ids: [u64], left: f64, top: f64) -> infinitzoom.camera.Area {
+    let gap = infinitzoom.board.GAP
+    let y = top
+    let right = left
+    let at: u64 = 0
+    while at < ids.len {
+        let end = std.num.min<u64>(at + CARDS_ACROSS, ids.len)
+        let row: Vec<u64> = []
+        for i in at..end { row.push(ids[i]) }
+        let x = left
+        for id in row {
+            place(mut b, id, x, y)
+            if b.item(id) is .Some(item) { x += item.area.w + gap }
+        }
+        right = std.num.max<f64>(right, x - gap)
+        y += tallest(b, row.view_of()) + gap
+        at = end
+    }
+    infinitzoom.camera.Area { x: left, y: top, w: right - left, h: std.num.max<f64>(y - gap - top, 0.0) }
+}
+
+priv fn lay_group(mut b: infinitzoom.board.Board, group: Group, left: f64, top: f64) -> infinitzoom.camera.Area {
+    let margin = infinitzoom.board.SECTION_MARGIN
+    let head = TITLE_ROOM
+    let .Some(section) = group.section else { return lay_rows(mut b, group.cards.view_of(), left, top) }
+    let held = lay_rows(mut b, group.cards.view_of(), left + margin, top + head)
+    let around = infinitzoom.camera.Area {
+        x: left
+        y: top
+        w: std.num.max<f64>(held.w + margin * 2.0, 640.0)
+        h: std.num.max<f64>(held.h + head + margin, 420.0)
+    }
+    if b.index_of(section) is .Some(i) { b.items[i].area = around }
+    around
+}
+
+pub fn arrange(mut b: infinitzoom.board.Board, plan: Vec<Group>, left: f64, top: f64) {
+    let best: u64 = 1
+    let widest = std.f64.INFINITY
+    for across in 1..std.num.min<u64>(plan.len(), MOST_ACROSS) + 1 {
+        let used = lay_groups(mut b, plan, left, top, across)
+        let needed = std.num.max<f64>(used.w, used.h * SCREEN_SHAPE)
+        if needed < widest { widest = needed; best = across }
+    }
+    let _ = lay_groups(mut b, plan, left, top, best)
+    let order: Vec<u64> = []
+    for group in plan {
+        if group.section is .Some(id) { order.push(id) }
+        for id in group.cards { order.push(id) }
+    }
+    put_in_order(mut b, order)
+}
+
+priv fn lay_groups(mut b: infinitzoom.board.Board, plan: Vec<Group>, left: f64, top: f64, most: u64) -> infinitzoom.camera.Area {
+    let right = left
+    let x = left
+    let y = top
+    let tall: f64 = 0.0
+    let across: u64 = 0
+    for group in plan {
+        if across == most { x = left; y += tall + SECTION_GAP; tall = 0.0; across = 0 }
+        let used = lay_group(mut b, group, x, y)
+        x += used.w + SECTION_GAP
+        tall = std.num.max<f64>(tall, used.h)
+        across += 1
+        right = std.num.max<f64>(right, x - SECTION_GAP)
+    }
+    infinitzoom.camera.Area { x: left, y: top, w: right - left, h: y + tall - top }
+}
+
+pub fn put_in_order(mut b: infinitzoom.board.Board, order: Vec<u64>) {
+    let sorted: Vec<infinitzoom.board.Item> = []
+    for id in order { if b.item(id) is .Some(item) { sorted.push(move item) } }
+    for item in b.items { if !order.contains(item.id) { sorted.push(item.clone()) } }
+    b.items = move sorted
+}
+
+pub fn put_after(mut b: infinitzoom.board.Board, moved: Vec<u64>, after: Option<u64>) {
+    let order: Vec<u64> = []
+    if after is .None { for id in moved { order.push(id) } }
+    for item in b.items {
+        if !moved.contains(item.id) { order.push(item.id) }
+        if after == .Some(item.id) { for id in moved { order.push(id) } }
+    }
+    put_in_order(mut b, order)
+}
+
+pub fn last_in_section(b: infinitzoom.board.Board, section: u64) -> u64 {
+    let last = section
+    for item in b.items { if section_of(b, item.id) == .Some(section) { last = item.id } }
+    last
+}
+
+pub fn put_in_section(mut b: infinitzoom.board.Board, section: u64, moved: Vec<u64>) {
+    let .Some(at) = b.index_of(section) else { return }
+    let margin = infinitzoom.board.SECTION_MARGIN
+    let old = b.items[at].area
+    let bottom = old.y + TITLE_ROOM - infinitzoom.board.GAP
+    let neighbours: Vec<u64> = []
+    for item in b.items {
+        if item.id == section || moved.contains(item.id) { continue }
+        if section_of(b, item.id) == .Some(section) {
+            bottom = std.num.max<f64>(bottom, item.area.y + item.area.h)
+        } else {
+            neighbours.push(item.id)
+        }
+    }
+    let held = if end_of_last_row(b, section, moved) is .Some(spot) {
+        lay_rows(mut b, moved.view_of(), spot.0, spot.1)
+    } else {
+        lay_rows(mut b, moved.view_of(), old.x + margin, bottom + infinitzoom.board.GAP)
+    }
+    let grown = infinitzoom.camera.Area {
+        w: std.num.max<f64>(old.w, held.x + held.w + margin - old.x)
+        h: std.num.max<f64>(old.h, held.y + held.h + margin - old.y)
+        ..old
+    }
+    make_room(mut b, neighbours, old, grown)
+    if b.index_of(section) is .Some(i) { b.items[i].area = grown }
+}
+
+priv fn end_of_last_row(b: infinitzoom.board.Board, section: u64, moved: Vec<u64>) -> Option<(f64, f64)> {
+    let .Some(zone) = b.item(section) else { return .None }
+    let last: Option<infinitzoom.camera.Area> = .None
+    for item in b.items {
+        if moved.contains(item.id) || section_of(b, item.id) != .Some(section) { continue }
+        let later = if last is .Some(known) { item.area.y > known.y + 1.0 || (item.area.y > known.y - 1.0 && item.area.x > known.x) } else { true }
+        if later { last = .Some(item.area) }
+    }
+    let .Some(end) = last else { return .None }
+    let x = end.x + end.w + infinitzoom.board.GAP
+    let wide = -infinitzoom.board.GAP
+    for id in moved { if b.item(id) is .Some(item) { wide += item.area.w + infinitzoom.board.GAP } }
+    let room = infinitzoom.camera.Area { x, y: end.y, w: wide, h: tallest(b, moved.view_of()) }
+    if moved.len() > CARDS_ACROSS || x + wide + infinitzoom.board.SECTION_MARGIN > zone.area.x + zone.area.w + 1.0 { return .None }
+    for item in b.items {
+        if !moved.contains(item.id) && section_of(b, item.id) == .Some(section) && item.area.overlaps(room) { return .None }
+    }
+    .Some((x, end.y))
+}
+
+priv fn make_room(mut b: infinitzoom.board.Board, neighbours: Vec<u64>, old: infinitzoom.camera.Area, grown: infinitzoom.camera.Area) {
+    let lower: Vec<u64> = []
+    let righter: Vec<u64> = []
+    for item in b.items {
+        if !neighbours.contains(item.id) || section_of(b, item.id) is .Some(_) { continue }
+        let below = item.area.y >= old.y + old.h - 1.0
+        let beside = item.area.x >= old.x + old.w - 1.0 && item.area.y + item.area.h > old.y
+        if !below && !beside { continue }
+        for id in b.carried_by(item.id) {
+            if !neighbours.contains(id) || lower.contains(id) || righter.contains(id) { continue }
+            if below { lower.push(id) } else { righter.push(id) }
+        }
+    }
+    b.shift(lower.view_of(), 0.0, grown.h - old.h)
+    b.shift(righter.view_of(), grown.w - old.w, 0.0)
+}
+
+pub fn below_everything(b: infinitzoom.board.Board) -> (f64, f64) {
+    if b.extent() is .Some(all) { (all.x, all.y + all.h + SECTION_GAP) } else { (0.0, 0.0) }
+}
+
+pub fn fitted(room: infinitzoom.camera.Area, w: f64, h: f64) -> infinitzoom.camera.Area {
+    if w <= 0.0 || h <= 0.0 { return room }
+    let scale = std.num.min<f64>(room.w / w, room.h / h)
+    infinitzoom.camera.Area { w: w * scale, h: h * scale, ..room }
+}

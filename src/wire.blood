@@ -1,0 +1,172 @@
+namespace infinitzoom.wire
+
+priv const VERSION: str = "0.4.0"
+priv const PROTOCOLS: [str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
+
+@derive(std.Json)
+pub struct Request {
+    pub tool: str
+    pub who: str = "An agent"
+    pub args: std.json.Value = std.json.Value.Null
+}
+
+@derive(std.Json)
+pub struct Reply {
+    pub ok: bool
+    pub text: str
+    pub image: str = ""
+}
+
+@derive(std.Json)
+priv struct Call {
+    method: str = ""
+    id: std.json.Value = std.json.Value.Null
+    params: std.json.Value = std.json.Value.Null
+}
+
+@derive(std.Json)
+priv struct Block { @std.Json(omit_empty) text: Option<str> = .None, @std.Json(omit_empty) data: Option<str> = .None, @std.Json(omit_empty) mimeType: Option<str> = .None }
+
+pub fn socket(root: str) -> str { std.path.join(root, "agent.sock") }
+
+priv fn say(line: str) -> bool needs { std.sys.Stdio } {
+    std.sys.Stdio.write_out_or_broken_pipe(std.bytes.of_str("$line\n")) ?? false
+}
+
+priv fn ask(root: str, request: Request) -> Reply needs { infinitzoom.stage.Stage } {
+    let line = std.json.encode(request)
+    let size = infinitzoom.stage.Stage.call(std.bytes.of_str(socket(root)), std.bytes.of_str(line))
+    if size == 0 { return Reply { ok: false, text: "infinitZoom isn't open and couldn't be started. Ask the person to open the app, then try again." } }
+    let bytes = Vec.filled<u8>(size, 0u8)
+    let _ = infinitzoom.stage.Stage.call_take(mut bytes)
+    std.json.decode<Reply>(std.text.from_utf8(bytes) ?? "") catch { _ => Reply { ok: false, text: "infinitZoom closed before it answered. Call get_board to see what was saved." } }
+}
+
+priv fn quoted(text: str) -> str { std.json.encode(text) }
+
+priv fn result(id: std.json.Value, body: str) -> str { "{\"jsonrpc\":\"2.0\",\"id\":${id.encode()},\"result\":$body}" }
+
+priv fn failure(id: std.json.Value, code: i64, why: str) -> str {
+    "{\"jsonrpc\":\"2.0\",\"id\":${id.encode()},\"error\":{\"code\":$code,\"message\":${quoted(why)}}}"
+}
+
+priv fn text_at(v: std.json.Value, key: str) -> str { (v.get(key) ?? std.json.Value.Null).as_str() ?? "" }
+
+pub fn chosen_protocol(asked: str) -> str {
+    for known in PROTOCOLS { if known == asked { return known } }
+    PROTOCOLS[0]
+}
+
+pub fn tool_result(reply: Reply) -> str {
+    let picture = if reply.image.is_empty() { "" } else { ",{\"type\":\"image\",\"data\":\"${reply.image}\",\"mimeType\":\"image/jpeg\"}" }
+    "{\"content\":[{\"type\":\"text\",\"text\":${quoted(reply.text)}}$picture],\"isError\":${!reply.ok}}"
+}
+
+priv const PROMPTS: str = r#"{"prompts":[{"name":"plan_lesson","title":"Plan a lesson","description":"Plan a video lesson and lay it out on a new board.","arguments":[{"name":"topic","description":"What the lesson teaches and who it is for.","required":true}]}]}"#
+
+priv fn plan_prompt(topic: str) -> str {
+    let words = "Plan a video lesson about: $topic\n\nDecide what the viewer should be able to do at the end and use that as the goal. Break it into 3 to 6 sections that build on each other: open with why it helps them, end with a recap and one next step. Give every card a short title, at most four bullets and a spoken script in plain words. Use real websites where they help, and use needs for each screenshot or clip I have to supply. Then call create_lesson once, call look to check it, and tell me the running time and what I still need to supply."
+    "{\"messages\":[{\"role\":\"user\",\"content\":{\"type\":\"text\",\"text\":${quoted(words)}}}]}"
+}
+
+pub fn serve(root: str) needs { std.sys.Stdio, infinitzoom.stage.Stage } {
+    let reader = std.io.StdinLineReader.new(std.io.Options {})
+    let who = "An agent"
+    while true {
+        let read = reader.next_line() catch { _ => return }
+        let .Some(line) = read else { return }
+        if line.trim().is_empty() { continue }
+        let call = std.json.decode<Call>(line) catch {
+            _ => {
+                if !say(failure(std.json.Value.Null, -32700, "That line isn't valid JSON.")) { return }
+                continue
+            }
+        }
+        if call.id.is_null() { continue }
+        let answer = match call.method {
+            "initialize" => {
+                let client = call.params.get("clientInfo") ?? std.json.Value.Null
+                let title = text_at(client, "title")
+                let name = if title.is_empty() { text_at(client, "name") } else { title }
+                if !name.is_empty() { who = friendly(name) }
+                let version = chosen_protocol(text_at(call.params, "protocolVersion"))
+                result(call.id, "{\"protocolVersion\":${quoted(version)},\"capabilities\":{\"tools\":{},\"prompts\":{}},\"serverInfo\":{\"name\":\"infinitzoom\",\"title\":\"infinitZoom\",\"version\":${quoted(VERSION)}},\"instructions\":${quoted(infinitzoom.host.worded(infinitzoom.tools.GUIDE))}}")
+            }
+            "ping" => result(call.id, "{}")
+            "tools/list" => result(call.id, "{\"tools\":${std.text.replace(infinitzoom.tools.catalog(), "\n", "")}}")
+            "prompts/list" => result(call.id, PROMPTS)
+            "prompts/get" => {
+                let given = call.params.get("arguments") ?? std.json.Value.Null
+                if text_at(call.params, "name") == "plan_lesson" { result(call.id, plan_prompt(text_at(given, "topic"))) } else { failure(call.id, -32602, "There is no prompt with that name.") }
+            }
+            "tools/call" => {
+                let args = call.params.get("arguments") ?? std.json.Value.Null
+                let tool = text_at(call.params, "name")
+                result(call.id, tool_result(run(root, tool, who, move args)))
+            }
+            other => failure(call.id, -32601, "infinitZoom doesn't support $other.")
+        }
+        if !say(answer) { return }
+    }
+}
+
+priv fn friendly(name: str) -> str {
+    match name {
+        "claude-code" => "Claude Code"
+        "claude-ai" => "Claude"
+        "cursor-vscode" => "Cursor"
+        _ => if name.len() > 40 { name[0..name.floor_char_boundary(40)].clone() } else { name.clone() }
+    }
+}
+
+priv fn run(root: str, tool: str, who: str, move args: std.json.Value) -> Reply needs { infinitzoom.stage.Stage } {
+    let given = if args.is_null() { std.json.decode<std.json.Value>("{}") ?? std.json.Value.Null } else { args.clone() }
+    let .Some(schema) = infinitzoom.tools.schema_of(tool) else {
+        return Reply { ok: false, text: "There is no tool called '$tool'. The tools are ${std.text.join(infinitzoom.tools.names(), ", ")}." }
+    }
+    if infinitzoom.tools.problem(given, schema, tool) is .Some(why) { return Reply { ok: false, text: why } }
+    ask(root, Request { tool: tool.clone(), who: who.clone(), args: given })
+}
+
+priv fn piped() -> str needs { std.sys.Stdio } {
+    let bytes = std.sys.Stdio.read_all_bytes(4_000_000) catch { _ => return "" }
+    bytes.to_str() ?? ""
+}
+
+priv fn keep_picture(root: str, image: str) -> str needs { std.sys.Fs } {
+    let file = std.path.join(root, "look.jpg")
+    let bytes = std.enc.base64_decode_vec_with(std.bytes.of_str(image), .Standard, .Strict) catch { _ => return "The picture couldn't be read." }
+    let kept = try { std.sys.Fs.write(file, bytes)?; true } catch { _ => false }
+    if kept { "Picture saved to $file" } else { "The picture couldn't be saved to $file." }
+}
+
+priv const HELP: str = "infinitZoom from the command line\n\n  infinitZoom mcp                  run as an MCP server for an AI agent\n  infinitZoom tools                list the tools with their fields, as JSON\n  infinitZoom help TOOL            show one tool and its fields\n  infinitZoom TOOL ['JSON']        run one tool, for example: infinitZoom get_board\n  infinitZoom TOOL -               read the JSON from standard input\n\nThe app opens by itself if it isn't running."
+
+pub fn command(root: str, args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, infinitzoom.stage.Stage } {
+    match args[0] {
+        "mcp" => { serve(root); 0u8 }
+        "tools" => { let _ = say(infinitzoom.tools.catalog()); 0u8 }
+        "help" | "--help" | "-h" => {
+            let asked = if args.len() > 1 { args[1].clone() } else { "" }
+            for line in std.text.lines(infinitzoom.tools.catalog()) {
+                if !asked.is_empty() && line.starts_with("{\"name\": \"$asked\"") { let _ = say(if line.ends_with(",") { line[0..line.len() - 1].clone() } else { line.clone() }); return 0u8 }
+            }
+            let _ = say(HELP)
+            0u8
+        }
+        tool => {
+            let typed = if args.len() > 1 { args[1].clone() } else { "{}" }
+            if typed == "-" { typed = piped() }
+            let given = std.json.decode<std.json.Value>(typed) catch {
+                _ => {
+                    let _ = say("The fields for $tool have to be JSON, for example '{\"card\":\"3\"}'.")
+                    return 2u8
+                }
+            }
+            let reply = run(root, tool, "The command line", move given)
+            let _ = say(reply.text)
+            if !reply.image.is_empty() { let _ = say(keep_picture(root, reply.image)) }
+            if reply.ok { 0u8 } else { 1u8 }
+        }
+    }
+}

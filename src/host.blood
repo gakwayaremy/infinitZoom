@@ -1,0 +1,55 @@
+namespace infinitzoom.host
+
+pub fn os() -> std.os.Os { std.os.target() }
+
+pub fn finds_people(on: std.os.Os) -> bool { on is .MacOs }
+pub fn draws_over_pages(on: std.os.Os) -> bool { on is .MacOs }
+pub fn draws_every_script(on: std.os.Os) -> bool { !(on is .Linux) }
+
+pub fn is_beyond_latin(text: str) -> bool {
+    let bytes = std.bytes.of_str(text)
+    for i in 0..bytes.len() {
+        let lead = bytes[i]
+        if lead < 0xD6u8 { continue }
+        let next = if i + 1 < bytes.len() { bytes[i + 1] } else { 0u8 }
+        let marks = lead == 0xE1u8 && next >= 0xB8u8 || lead == 0xE2u8 && next < 0xBAu8
+        if !marks { return true }
+    }
+    false
+}
+
+pub fn title_height(on: std.os.Os) -> f64 { if on is .MacOs { 32.0 } else { 0.0 } }
+pub fn window_title(on: std.os.Os, board: str) -> str { if on is .MacOs { board.clone() } else { "$board - infinitZoom" } }
+
+pub fn hears_speech(on: std.os.Os) -> bool { on is .MacOs }
+
+pub fn worded_for(on: std.os.Os, text: str) -> str {
+    if on is .MacOs { return text.clone() }
+    let bin = if on is .Windows { "Recycle Bin" } else { "Trash" }
+    let files = if on is .Windows { "File Explorer" } else { "your files" }
+    text.replace("is a Mac canvas", "is a canvas").replace("this Mac", "this computer").replace("Cmd ", "Ctrl ").replace("the Trash", "the $bin").replace("to Trash", "to $bin").replace("Finder", files).replace("Movies folder", "Videos folder")
+}
+
+pub fn worded(text: str) -> str { worded_for(os(), text) }
+
+pub fn boards(on: std.os.Os, home: str, data: str) -> str {
+    match on {
+        .MacOs => std.path.join(home, "Library/Application Support/infinitZoom/boards")
+        .Windows => std.path.join(if data.is_empty() { std.path.join(home, "AppData/Roaming") } else { data }, "infinitZoom/boards")
+        _ => std.path.join(if data.starts_with("/") { data } else { std.path.join(home, ".local/share") }, "infinitZoom/boards")
+    }
+}
+
+pub fn home_name(on: std.os.Os) -> str { if on is .Windows { "USERPROFILE" } else { "HOME" } }
+pub fn data_name(on: std.os.Os) -> str { if on is .Windows { "APPDATA" } else { "XDG_DATA_HOME" } }
+
+pub fn is_full_path(on: std.os.Os, path: str) -> bool {
+    if !(on is .Windows) { return path.starts_with("/") }
+    if path.starts_with("\\\\") { return true }
+    if path.len() < 3 || path.byte(1) != ':' { return false }
+    let drive = path.byte(0)
+    let lettered = (drive >= 'a' && drive <= 'z') || (drive >= 'A' && drive <= 'Z')
+    lettered && (path.byte(2) == '\\' || path.byte(2) == '/')
+}
+
+pub fn path_start(on: std.os.Os) -> str { if on is .Windows { "a drive, like C:\\" } else { "/" } }

@@ -1,0 +1,44 @@
+namespace infinitzoom.runner_tests
+
+priv fn ended(code: i64) -> infinitzoom.runner.Outcome { infinitzoom.runner.Outcome { token: 1, running: false, code, seconds: 1.26 } }
+
+priv fn card(language: str, body: str) -> infinitzoom.board.Item {
+    infinitzoom.board.Item { id: 1, kind: .Code, body: body.clone(), language: language.clone(), area: infinitzoom.camera.Area { x: 0.0, y: 0.0, w: 1120.0, h: 630.0 } }
+}
+
+test "only programs can run" {
+    assert infinitzoom.runner.can_run(card("python", "print(1)"))
+    assert infinitzoom.runner.can_run(card("blood", "x"))
+    for still in ["text", "html", "css", "json", "yaml"] { assert !infinitzoom.runner.can_run(card(still, "x")) }
+    assert !infinitzoom.runner.can_run(card("python", " \n"))
+}
+
+test "c and c++ get their own compiler" {
+    let .Some(c) = infinitzoom.runner.recipe("c", "#include <stdio.h>\nint main(void) { return 0; }") else { assert false; return }
+    let .Some(cpp) = infinitzoom.runner.recipe("c", "#include <iostream>\nint main() { std::cout << 1; }") else { assert false; return }
+    assert c.file == "main.c" && cpp.file == "main.cpp"
+}
+
+test "the status says what happened" {
+    assert infinitzoom.runner.status(ended(0), "go") == "Done in 1.3 s"
+    assert infinitzoom.runner.status(ended(213), "go") == "Go isn't installed on ${infinitzoom.host.worded("this Mac")}"
+    assert infinitzoom.runner.status(ended(1), "go") == "Ended with error 1"
+    assert infinitzoom.runner.words(ended(0)) == "It ran and printed nothing."
+}
+
+test "every example is recognized as its own language" {
+    for language in infinitzoom.content.languages() {
+        let .Some(code) = infinitzoom.runner.starter(language.id) else { continue }
+        assert infinitzoom.runner.is_starter(code)
+        assert infinitzoom.runner.recipe(language.id, code) is .Some(_)
+        if language.id != "shell" { assert infinitzoom.content.guess(code) == language.id }
+    }
+    assert !infinitzoom.runner.is_starter("print(2)")
+}
+
+test "output is shown as text and never as html" {
+    let outcome = infinitzoom.runner.Outcome { token: 1, running: false, text: "<script>x</script>" }
+    let page = infinitzoom.content.page(card("python", "print(1)"), .Some(outcome))
+    assert page.contains("&lt;script&gt;x&lt;/script&gt;") && page.contains("Done in 0.0 s")
+    assert !infinitzoom.content.page(card("json", "{}"), .None).contains("id=run")
+}

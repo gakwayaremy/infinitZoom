@@ -1,0 +1,33 @@
+namespace infinitzoom.library
+
+@derive(Eq, Show)
+pub struct Entry { pub id: str, pub name: str }
+
+pub enum Problem { Unreadable, Unwritable }
+
+pub fn folder(root: str, id: str) -> str { std.path.join(root, id) }
+pub fn media_path(root: str, id: str, file: str) -> str { std.path.join(std.path.join(folder(root, id), "media"), file) }
+priv fn board_path(root: str, id: str) -> str { std.path.join(folder(root, id), "board.json") }
+
+pub fn load(root: str, id: str) -> infinitzoom.board.Board needs { std.sys.Fs } fails { Problem } {
+    let text = std.sys.Fs.read_text(board_path(root, id)) catch { _ => fail Problem.Unreadable }
+    std.json.decode<infinitzoom.board.Board>(text) catch { _ => fail Problem.Unreadable }
+}
+
+pub fn save(root: str, id: str, board: infinitzoom.board.Board) needs { std.sys.Fs } fails { Problem } {
+    std.sys.Fs.make_dir_all(std.path.join(folder(root, id), "media")) catch { _ => fail Problem.Unwritable }
+    let text = std.json.encode(board)
+    std.sys.Fs.write_atomic(board_path(root, id), std.bytes.of_str(text)) catch { _ => fail Problem.Unwritable }
+}
+
+pub fn entries(root: str) -> Vec<Entry> needs { std.sys.Fs } {
+    let found: Vec<Entry> = []
+    let listed = std.sys.Fs.list(root) catch { _ => return found }
+    for entry in listed {
+        let id = entry.name.clone()
+        let board = load(root, id) catch { _ => continue }
+        found.push(Entry { id: move id, name: board.name.clone() })
+    }
+    found.sort_by({ (a: Entry, b: Entry) -> Ordering => a.id.cmp(b.id) })
+    found
+}

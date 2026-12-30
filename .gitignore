@@ -1,0 +1,34 @@
+# Build output
+/build/
+/dist/
+
+# Secrets and signing material
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p8
+*.p12
+*.pfx
+*.cer
+*.certSigningRequest
+*.mobileprovision
+*.provisionprofile
+*.keystore
+*.jks
+
+# Local data and logs
+*.log
+agent-log.jsonl
+/out.txt
+
+# Editors, tools and OS files
+.claude/
+.idea/
+.vscode/
+*.swp
+*~
+.DS_Store
+Thumbs.db
+__pycache__/

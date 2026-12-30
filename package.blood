@@ -1,0 +1,27 @@
+Package {
+    name: "infinitzoom"
+    entry: "infinitzoom.main"
+    toolchain: "0.0.27"
+    deps: [
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+    ]
+    ffi: Ffi {
+        symbols: ["iz_*"]
+        macos: Link {
+            c_sources: ["native/stage.m", "native/studio.m", "native/grade.m", "native/controls.m", "native/guide.m", "native/run.m", "native/join.m", "native/bridge.m", "native/captions.m"]
+            c_flags: ["-std=c23", "-fobjc-arc", "-Wall", "-Wextra", "-Wno-unused-parameter"]
+            frameworks: ["AppKit", "AVFoundation", "Accelerate", "CoreImage", "CoreMedia", "CoreText", "CoreVideo", "ImageIO", "QuartzCore", "ScreenCaptureKit", "Speech", "UniformTypeIdentifiers", "Vision", "WebKit"]
+        }
+        linux: Link {
+            c_sources: ["native/shared/words.c", "native/shared/events.c", "native/shared/files.c", "native/shared/grade.c", "native/shared/overlay.c", "native/shared/reel.c", "native/linux/port.c", "native/linux/board.c", "native/linux/overlay_window.c", "native/linux/pictures.c", "native/linux/pages.c", "native/linux/panels.c", "native/linux/guide.c", "native/linux/film.c", "native/linux/record.c", "native/linux/portal.c", "native/linux/run.c", "native/linux/bridge.c"]
+            c_flags: ["-std=c23", "-D_GNU_SOURCE", "-Wall", "-Wextra", "-Wno-unused-parameter", "-I/usr/include/webkitgtk-4.1", "-I/usr/include/libsoup-3.0", "-I/usr/include/gtk-3.0", "-I/usr/include/pango-1.0", "-I/usr/include/cairo", "-I/usr/include/gdk-pixbuf-2.0", "-I/usr/include/at-spi2-atk/2.0", "-I/usr/include/at-spi-2.0", "-I/usr/include/atk-1.0", "-I/usr/include/gio-unix-2.0", "-I/usr/include/gstreamer-1.0", "-I/usr/include/harfbuzz", "-I/usr/include/freetype2", "-I/usr/include/fribidi", "-I/usr/include/pixman-1", "-I/usr/include/libpng16", "-I/usr/include/glib-2.0", "-I/usr/lib/x86_64-linux-gnu/glib-2.0/include", "-I/usr/lib/aarch64-linux-gnu/glib-2.0/include", "-I/usr/lib/glib-2.0/include"]
+            libs: ["webkit2gtk-4.1", "javascriptcoregtk-4.1", "gtk-3", "gdk-3", "gdk_pixbuf-2.0", "pangocairo-1.0", "pangoft2-1.0", "pango-1.0", "cairo", "atk-1.0", "gstapp-1.0", "gstvideo-1.0", "gstbase-1.0", "gstreamer-1.0", "gio-2.0", "gobject-2.0", "glib-2.0", "fontconfig", "Xcomposite", "Xext", "X11", "m"]
+        }
+        windows: Link {
+            c_sources: ["native/shared/words.c", "native/shared/events.c", "native/shared/files.c", "native/shared/grade.c", "native/shared/overlay.c", "native/shared/reel.c", "native/windows/guids.c", "native/windows/port.c", "native/windows/board.c", "native/windows/pictures.c", "native/windows/pages.c", "native/windows/panels.c", "native/windows/film.c", "native/windows/record.c", "native/windows/run.c", "native/windows/bridge.c"]
+            c_flags: ["-std=c23", "-Wall", "-Wextra", "-DCOBJMACROS", "-DUNICODE", "-D_UNICODE", "-D_CRT_SECURE_NO_WARNINGS", "-D_CRT_DECLARE_NONSTDC_NAMES=1"]
+            libs: ["mfplat", "mfreadwrite", "mf", "mfuuid", "windowscodecs", "shell32", "shlwapi", "comctl32", "ws2_32", "advapi32", "uuid", "uxtheme", "delayimp"]
+            ld_flags: ["-Wl,/DELAYLOAD:mfplat.dll", "-Wl,/DELAYLOAD:mfreadwrite.dll", "-Wl,/DELAYLOAD:mf.dll"]
+        }
+    }
+}

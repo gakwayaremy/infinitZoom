@@ -1,0 +1,604 @@
+namespace infinitzoom.chrome_view
+
+priv const BAR_H: f32 = 52.0
+priv const TOOLS_W: f32 = 700.0
+
+priv fn fixed(value: f32) -> ui.Sizing { ui.Sizing.Fixed { pt: value } }
+priv fn symbol(mut v: ui.View<infinitzoom.app.Msg>, key: str, name: str, size: f32, rgb: u32) {
+    infinitzoom.look.icon(mut v, key, name, size + 6.0, size, 1u8, rgb)
+}
+
+priv fn pill(primary: bool) -> ui.Style {
+    let base = if primary { infinitzoom.look.ACCENT } else { infinitzoom.look.PANEL }
+    let over = if primary { 0x000000u32 } else { 0xFFFFFFu32 }
+    ui.Style {
+        radius: 9.0
+        pad: ui.Insets.xy(11.0, 0.0)
+        bg: .Some(infinitzoom.look.color(base))
+        hover_bg: .Some(ui.Color.over_srgb(infinitzoom.look.color(base), infinitzoom.look.color(over), 0.10))
+        pressed_bg: .Some(ui.Color.over_srgb(infinitzoom.look.color(base), infinitzoom.look.color(over), 0.18))
+    }
+}
+
+priv fn tool(mut v: ui.View<infinitzoom.app.Msg>, key: str, icon: str, label: str, primary: bool, move msg: infinitzoom.app.Msg) {
+    let ink = if primary { infinitzoom.look.ACCENT_INK } else { infinitzoom.look.INK }
+    let shape = v.style(pill(primary))
+    let words = v.style(infinitzoom.look.words(13.5, infinitzoom.look.FACE_STRONG, ink))
+    v.row(key, ui.Box { w: .Hug, h: fixed(38.0), align: .Center, gap: 6.0, style: shape }) { mut v =>
+        symbol(mut v, "icon", icon, 14.0, ink)
+        v.text("label", label, words)
+    }
+    v.on_click(move msg)
+}
+
+priv fn icon_tool(mut v: ui.View<infinitzoom.app.Msg>, key: str, icon: str, name: str, rgb: u32, move msg: infinitzoom.app.Msg) {
+    let shape = v.style(ui.Style {
+        radius: 9.0
+        hover_bg: .Some(infinitzoom.look.faded(0xFFFFFFu32, 0.03))
+        pressed_bg: .Some(infinitzoom.look.faded(0xFFFFFFu32, 0.06))
+    })
+    v.row(key, ui.Box { w: fixed(36.0), h: fixed(36.0), align: .Center, justify: .Center, style: shape }) { mut v =>
+        symbol(mut v, "icon", icon, 14.0, rgb)
+    }
+    v.on_click(move msg)
+    v.describe_click_label(name)
+}
+
+priv fn divider(mut v: ui.View<infinitzoom.app.Msg>, key: str) {
+    let line = v.style(ui.Style { bg: .Some(infinitzoom.look.color(infinitzoom.look.PANEL_LINE)) })
+    v.rect(key, ui.Box { w: fixed(1.0), h: fixed(24.0), style: line })
+}
+
+pub fn draw(a: infinitzoom.app.App, mut v: ui.View<infinitzoom.app.Msg>) {
+    shortcuts(a, mut v)
+    if !a.presenting {
+        let covered = a.face is .Full
+        if !covered { if a.outline { draw_outline(a, mut v) } else { draw_outline_opener(a, mut v) } }
+        draw_tools(a, mut v)
+        draw_side_tools(a, mut v)
+        draw_status(a, mut v)
+        draw_title(a, mut v)
+        if a.panel is .Record { draw_record(a, mut v) }
+        if a.board.items.is_empty() && !covered { draw_welcome(a, mut v) }
+        if !covered && a.panel is .Closed && a.tape is .Idle && a.question is .None { draw_item_bar(a, mut v) }
+        if a.panel is .Address { draw_address(a, mut v) }
+        if a.panel is .Boards { draw_boards(a, mut v) }
+        if a.panel is .Agents { draw_agents(a, mut v) }
+    }
+    draw_question(a, mut v)
+    draw_player(a, mut v)
+    draw_notice(a, mut v)
+}
+
+priv fn shortcuts(a: infinitzoom.app.App, mut v: ui.View<infinitzoom.app.Msg>) {
+    let plain = ui.Mods {}
+    let cmd = ui.Mods { cmd: true }
+    let shift = ui.Mods { shift: true }
+    v.key(.Escape, plain, .Escape)
+    v.key(.Right, plain, .Step(true))
+    v.key(.Left, plain, .Step(false))
+    v.key(.PageDown, plain, .Step(true))
+    v.key(.PageUp, plain, .Step(false))
+    v.key(.Space, plain, .Activate)
+    v.key(.Char { ch: '0' }, plain, .Overview)
+    v.key(.Char { ch: 'p' }, plain, .Present)
+    v.key(.Char { ch: '=' }, plain, .ZoomBy(1.25))
+    v.key(.Char { ch: '+' }, plain, .ZoomBy(1.25))
+    v.key(.Char { ch: '-' }, plain, .ZoomBy(0.8))
+    v.key(.Char { ch: '=' }, cmd, .ZoomBy(1.25))
+    v.key(.Char { ch: '-' }, cmd, .ZoomBy(0.8))
+    v.key(.Char { ch: 'l' }, plain, .Pick(.Laser))
+    v.key(.Char { ch: 'd' }, plain, .Pick(.Pen))
+    v.key(.Char { ch: 'h' }, plain, .Pick(.Spotlight))
+    v.key(.Char { ch: 'x' }, plain, .ClearInk)
+    v.key(.Char { ch: 'c' }, plain, .NextFace)
+    v.key(.Char { ch: 'c' }, shift, .ToggleFace)
+    v.key(.Char { ch: 'C' }, shift, .ToggleFace)
+    v.key(.Char { ch: '1' }, plain, .Face(.Show(.Circle)))
+    v.key(.Char { ch: '2' }, plain, .Face(.Show(.Square)))
+    v.key(.Char { ch: '3' }, plain, .Face(.Show(.Side)))
+    v.key(.Char { ch: '4' }, plain, .Face(.Show(.Full)))
+    v.key(.Char { ch: '[' }, plain, .Face(.Grow(false)))
+    v.key(.Char { ch: ']' }, plain, .Face(.Grow(true)))
+    v.key(.Char { ch: 'v' }, plain, .Face(.NextStyle))
+    v.key(.Char { ch: 'v' }, shift, .Face(.Panel))
+    v.key(.Char { ch: 'V' }, shift, .Face(.Panel))
+    v.key(.Char { ch: 'b' }, plain, .Face(.Blur))
+    v.key(.Char { ch: 't' }, plain, .ToggleScript)
+    v.key(.Char { ch: 'o' }, plain, .ToggleOutline)
+    v.key(.Char { ch: 'z' }, plain, .PunchIn)
+    v.key(.Char { ch: 'r' }, plain, .ToggleRecordPanel)
+    v.key(.Char { ch: 'k' }, plain, .PauseRecording)
+    v.key(.Char { ch: 'j' }, plain, .Retake)
+    v.key(.Char { ch: 'g' }, plain, .Run)
+    if a.presenting { return }
+    if a.panel is .Address { v.key(.Enter, plain, .AddAddress) } else { v.key(.Enter, plain, .Activate) }
+    v.key(.Char { ch: 'n' }, plain, .Use(.Note))
+    v.key(.Char { ch: 's' }, plain, .Use(.Section))
+    v.key(.Char { ch: 'f' }, plain, .Use(.Files))
+    v.key(.Char { ch: 'w' }, plain, .Use(.Website))
+    v.key(.Char { ch: 'e' }, plain, .Create(.Write(.Html)))
+    v.key(.Char { ch: 'i' }, plain, .Create(.Write(.Code)))
+    v.key(.Char { ch: 'm' }, plain, .Create(.Write(.Markdown)))
+    v.key(.Backspace, plain, .Delete)
+    v.key(.Delete, plain, .Delete)
+    v.key(.Up, ui.Mods { opt: true }, .Reorder(false))
+    v.key(.Down, ui.Mods { opt: true }, .Reorder(true))
+    v.key(.Char { ch: 'v' }, cmd, .Paste)
+    v.key(.Char { ch: 'd' }, cmd, .Duplicate)
+    v.key(.Char { ch: 'z' }, cmd, .Undo)
+    v.key(.Char { ch: 'z' }, ui.Mods { cmd: true, shift: true }, .Redo)
+    v.key(.Char { ch: 'Z' }, ui.Mods { cmd: true, shift: true }, .Redo)
+}
+
+priv fn free_width(a: infinitzoom.app.App) -> f32 { (a.window_w - a.beside()).to_f32() }
+
+priv fn left_edge(a: infinitzoom.app.App) -> f32 {
+    if a.outline { infinitzoom.app.OUTLINE_W.to_f32() + 24.0 } else { 12.0 }
+}
+
+priv fn foot(a: infinitzoom.app.App) -> f32 { if a.presenting { 0.0 } else { infinitzoom.app.STATUS_H.to_f32() } }
+priv fn head_room(a: infinitzoom.app.App) -> f32 { if a.presenting { 0.0 } else { infinitzoom.app.title_height().to_f32() } }
+
+priv fn layer(a: infinitzoom.app.App, x: f32, y: f32) -> ui.Style {
+    ui.Style { pad: ui.Insets { left: x, top: y, right: 12.0, bottom: 12.0 + foot(a) }, blocks_input: false, overlay: true }
+}
+
+priv fn adder(mut v: ui.View<infinitzoom.app.Msg>, tight: bool, key: str, icon: str, label: str, move msg: infinitzoom.app.Msg) {
+    if tight { icon_tool(mut v, key, icon, label, infinitzoom.look.INK, move msg) } else { tool(mut v, key, icon, label, false, move msg) }
+}
+
+priv fn draw_tools(a: infinitzoom.app.App, mut v: ui.View<infinitzoom.app.Msg>) {
+    let place = v.style(layer(a, left_edge(a), 0.0))
+    let bar = v.style(ui.Style { pad: ui.Insets.xy(7.0, 0.0), ..infinitzoom.look.panel(14.0) })
+    let tight = free_width(a) - left_edge(a) < TOOLS_W
+    v.col("tools", ui.Box { w: fixed(free_width(a)), h: fixed(a.window_h.to_f32()), justify: .End, align: .Center, style: place }) { mut v =>
+        v.row("bar", ui.Box { w: .Hug, h: fixed(BAR_H), align: .Center, gap: 3.0, style: bar }) { mut v =>
+            adder(mut v, tight, "note", "note.text", "Note", .Use(.Note))
+            adder(mut v, tight, "files", "photo.on.rectangle", "Media", .Use(.Files))
+            adder(mut v, tight, "site", "globe", "Website", .Use(.Website))
+            adder(mut v, tight, "create", "chevron.left.forwardslash.chevron.right", "HTML", .CreateMenu)
+            adder(mut v, tight, "section", "rectangle.dashed", "Section", .Use(.Section))
+            divider(mut v, "d1")
+            tool(mut v, "record", "record.circle", "Record", false, .ToggleRecordPanel)
+            tool(mut v, "present", "play.fill", "Present", true, .Present)
+        }
+    }
+}
+
+priv fn small_tool(mut v: ui.View<infinitzoom.app.Msg>, key: str, icon: str, label: str, name: str, rgb: u32, move msg: infinitzoom.app.Msg) {
+    let shape = v.style(ui.Style {
+        radius: 6.0
+        pad: ui.Insets.xy(8.0, 0.0)
+        hover_bg: .Some(infinitzoom.look.faded(0xFFFFFFu32, 0.03))
+        pressed_bg: .Some(infinitzoom.look.faded(0xFFFFFFu32, 0.06))
+    })
+    let words = v.style(infinitzoom.look.words(12.5, infinitzoom.look.FACE_STRONG, rgb))
+    v.row(key, ui.Box { w: .Hug, h: fixed(28.0), align: .Center, justify: .Center, gap: 5.0, style: shape }) { mut v =>
+        symbol(mut v, "icon", icon, 12.0, rgb)
+        if !label.is_empty() { v.text("label", label, words) }
+    }
+    v.on_click(move msg)
+    v.describe_click_label(name)
+}
+
+priv fn draw_status(a: infinitzoom.app.App, mut v: ui.View<infinitzoom.app.Msg>) {
+    let tall = infinitzoom.app.STATUS_H.to_f32()
+    let place = v.style(ui.Style { blocks_input: false, overlay: true })
+    let bar = v.style(ui.Style { bg: .Some(infinitzoom.look.color(infinitzoom.look.PANEL)), pad: ui.Insets.xy(8.0, 0.0), blocks_input: true })
+    let edge = v.style(ui.Style { bg: .Some(infinitzoom.look.color(infinitzoom.look.PANEL_LINE)) })
+    let plain = v.style(infinitzoom.look.words(12.5, infinitzoom.look.FACE_BODY, infinitzoom.look.MUTED))
+    let needed = v.style(infinitzoom.look.words(12.5, infinitzoom.look.FACE_STRONG, infinitzoom.look.MARK))
+    let trouble = v.style(infinitzoom.look.words(12.5, infinitzoom.look.FACE_STRONG, infinitzoom.look.DANGER))
+    let wide = free_width(a)
+    let length = infinitzoom.lesson.length(a.board)
+    let missing = infinitzoom.lesson.still_needed(a.board)
+    v.col("status-place", ui.Box { w: fixed(wide), h: fixed(a.window_h.to_f32()), justify: .End, style: place }) { mut v =>
+        v.rect("status-edge", ui.Box { w: fixed(wide), h: fixed(1.0), style: edge })
+        v.row("status", ui.Box { w: fixed(wide), h: fixed(tall - 1.0), align: .Center, justify: .SpaceBetween, style: bar }) { mut v =>
+            v.row("lesson", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 14.0 }) { mut v =>
+                small_tool(mut v, "agent", "terminal", "Agent", "Plan with an AI agent", if a.panel is .Agents { infinitzoom.look.MARK } else { infinitzoom.look.INK }, .ToggleAgentPanel)
+                v.text("count", infinitzoom.lesson.counted(a.board, a.selected), plain)
+                if !length.is_empty() { v.text("length", length, plain) }
+                if missing > 0 { v.text("missing", "$missing to add", needed) }
+            }
+            v.row("view", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 2.0 }) { mut v =>
+                v.row("saving", ui.Box { w: .Hug, h: .Fill, align: .Center, style: v.style(ui.Style { pad: ui.Insets.xy(10.0, 0.0) }) }) { mut v =>
+                    match a.saving() {
+                        .Saved => v.text("saved", "Saved", plain)
+                        .Waiting => v.text("saved", "Saving", plain)
+                        .Failed => v.text("saved", "Not saved, trying again", trouble)
+                    }
+                }
+                small_tool(mut v, "out", "minus", "", "Zoom out", infinitzoom.look.INK, .ZoomBy(0.8))
+                v.row("zoom", ui.Box { w: fixed(44.0), justify: .Center }) { mut v =>
+                    v.text("percent", "${std.f64.round(a.camera.zoom * 100.0).to_u64()}%", plain)
+                }
+                small_tool(mut v, "in", "plus", "", "Zoom in", infinitzoom.look.INK, .ZoomBy(1.25))
+                small_tool(mut v, "fit", "arrow.up.left.and.arrow.down.right", "", "Show everything (0)", infinitzoom.look.INK, .Overview)
+            }
+        }
+    }
+}
+
+priv fn draw_title(a: infinitzoom.app.App, mut v: ui.View<infinitzoom.app.Msg>) {
+    let tall = infinitzoom.app.title_height().to_f32()
+    if tall <= 0.0 { return }
+    let wide = a.window_w.to_f32()
+    let bar = v.style(ui.Style { bg: .Some(infinitzoom.look.color(infinitzoom.look.PANEL)), overlay: true, blocks_input: true })
+    let edge = v.style(ui.Style { bg: .Some(infinitzoom.look.color(infinitzoom.look.PANEL_LINE)) })
+    let words = v.style(infinitzoom.look.words(13.0, infinitzoom.look.FACE_STRONG, infinitzoom.look.INK))
+    v.col("title-bar", ui.Box { w: fixed(wide), h: fixed(tall), style: bar }) { mut v =>
+        v.row("title-room", ui.Box { w: fixed(wide), h: fixed(tall - 1.0), align: .Center, justify: .Center }) { mut v =>
+            v.text("board", shortened(a.board.name, wide - 240.0), words)
+        }
+        v.rect("title-edge", ui.Box { w: fixed(wide), h: fixed(1.0), style: edge })
+    }
+}
+
+priv fn lit(on: bool) -> u32 { if on { infinitzoom.look.MARK } else { infinitzoom.look.INK } }
+
+priv fn draw_side_tools(a: infinitzoom.app.App, mut v: ui.View<infinitzoom.app.Msg>) {
+    let place = v.style(layer(a, 0.0, 0.0))
+    let bar = v.style(ui.Style { pad: ui.Insets.all(5.0), ..infinitzoom.look.panel(14.0) })
+    v.col("side", ui.Box { w: fixed(free_width(a)), h: fixed(a.window_h.to_f32()), justify: .Center, align: .End, style: place }) { mut v =>
+        v.col("side-bar", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 3.0, style: bar }) { mut v =>
+            icon_tool(mut v, "laser", "cursorarrow.rays", "Laser pointer (L)", lit(a.mark is .Laser), .Pick(.Laser))
+            icon_tool(mut v, "pen", "pencil.tip", "Draw (D)", lit(a.mark is .Pen), .Pick(.Pen))
+            icon_tool(mut v, "spot", "flashlight.on.fill", "Spotlight (H)", lit(a.mark is .Spotlight), .Pick(.Spotlight))
+            icon_tool(mut v, "clear", "eraser", "Clear drawing (X)", infinitzoom.look.INK, .ClearInk)
+            icon_tool(mut v, "face", "person.crop.circle", "Camera (Shift C)", lit(!(a.face is .Off)), .ToggleFace)
+            if !(a.face is .Off) { icon_tool(mut v, "look", "slider.horizontal.3", "Camera look (Shift V)", lit(a.look_open), .Face(.Panel)) }
+            icon_tool(mut v, "script", "text.quote", "Script only you see (T)", lit(a.script_open), .ToggleScript)
+        }
+    }
+}
+
+priv fn choice(mut v: ui.View<infinitzoom.app.Msg>, key: str, label: str, note: str, on: bool, move msg: infinitzoom.app.Msg) {
+    let row = v.style(ui.Style { radius: 9.0, pad: ui.Insets.xy(8.0, 7.0), hover_bg: .Some(infinitzoom.look.faded(0xFFFFFFu32, 0.02)) })
+    let name = v.style(infinitzoom.look.words(14.0, infinitzoom.look.FACE_STRONG, infinitzoom.look.INK))
+    let small = v.style(infinitzoom.look.words(12.5, infinitzoom.look.FACE_BODY, infinitzoom.look.MUTED))
+    v.row(key, ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 10.0, style: row }) { mut v =>
+        symbol(mut v, "tick", if on { "checkmark.circle.fill" } else { "circle" }, 17.0, if on { infinitzoom.look.MARK } else { infinitzoom.look.MUTED })
+        v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 1.0 }) { mut v =>
+            v.text("name", label, name)
+            v.text("note", note, small)
+        }
+    }
+    v.on_click(move msg)
+}
+
+priv fn draw_record(a: infinitzoom.app.App, mut v: ui.View<infinitzoom.app.Msg>) {
+    let place = v.style(layer(a, left_edge(a), 0.0))
+    let box = v.style(ui.Style { pad: ui.Insets.all(12.0), ..infinitzoom.look.panel(14.0) })
+    let head = v.style(ui.Style { pad: ui.Insets.xy(8.0, 2.0), ..infinitzoom.look.words(20.0, infinitzoom.look.FACE_HEAD, infinitzoom.look.INK) })
+    v.col("record-place", ui.Box { w: fixed(free_width(a)), h: fixed(a.window_h.to_f32() - 64.0), justify: .End, align: .Center, style: place }) { mut v =>
+        v.col("record-box", ui.Box { w: fixed(360.0), h: .Hug, gap: 4.0, style: box }) { mut v =>
+            v.text("title", "Record this lesson", head)
+            choice(mut v, "camera", "Camera", "Drag it. Right-click for shapes and looks.", !(a.face is .Off), .ToggleFace)
+            choice(mut v, "mic", "Microphone", "Record your voice with the video.", a.microphone, .ToggleMicrophone)
+            if a.microphone && infinitzoom.host.hears_speech(infinitzoom.host.os()) { choice(mut v, "captions", "Captions", "Write a caption file from your voice, on this Mac.", a.captions_on, .ToggleCaptions) }
+            choice(mut v, "whole", "Include other apps", "Record the whole screen, not only this board.", a.whole_screen, .ToggleWholeScreen)
+            tool(mut v, "start", "record.circle", "Start recording", true, .StartRecording)
+        }
+    }
+}
+
+priv fn draw_agents(a: infinitzoom.app.App, mut v: ui.View<infinitzoom.app.Msg>) {
+    let place = v.style(ui.Style { pad: ui.Insets { left: left_edge(a), top: 0.0, right: 0.0, bottom: 24.0 + BAR_H + foot(a) }, blocks_input: false, overlay: true })
+    let box = v.style(ui.Style { pad: ui.Insets.all(12.0), ..infinitzoom.look.panel(14.0) })
+    let head = v.style(ui.Style { pad: ui.Insets.xy(8.0, 2.0), ..infinitzoom.look.words(20.0, infinitzoom.look.FACE_HEAD, infinitzoom.look.INK) })
+    let body = v.style(ui.Style { pad: ui.Insets.xy(8.0, 2.0), ..infinitzoom.look.words(13.5, infinitzoom.look.FACE_BODY, infinitzoom.look.MUTED) })
+    v.col("agents-place", ui.Box { w: .Hug, h: fixed(a.window_h.to_f32()), justify: .End, style: place }) { mut v =>
+        v.col("agents", ui.Box { w: fixed(400.0), h: .Hug, gap: 6.0, style: box }) { mut v =>
+            v.text("title", "Plan with an AI agent", head)
+            v.text_box("about", infinitzoom.host.worded("Your agent can plan a lesson, lay out cards, write scripts and run the board while you teach. You see every change and Cmd Z takes it back."), fixed(376.0), .Hug, body)
+            choice(mut v, "allow", "Let agents use this app", "Recording and deleting a board always ask you first.", a.agents_allowed, .ToggleAgents)
+            if a.agents_allowed {
+                v.row("copies", ui.Box { w: .Hug, h: .Hug, gap: 6.0 }) { mut v =>
+                    tool(mut v, "claude", "terminal", "Copy for Claude Code", true, .CopySetup(true))
+                    tool(mut v, "other", "doc.on.doc", "Copy for other apps", false, .CopySetup(false))
+                }
+            }
+            for i in 0..a.activity.len() {
+                v.row_ix(i, ui.Box { h: fixed(22.0), align: .Center }) { mut v => v.text("did", shortened(a.activity[i], 370.0), body) }
+            }
+        }
+    }
+}
+
+priv fn draw_question(a: infinitzoom.app.App, mut v: ui.View<infinitzoom.app.Msg>) {
+    let .Some(q) = a.question else { return }
+    let place = v.style(layer(a, if a.presenting { 12.0 } else { left_edge(a) }, 72.0 + head_room(a)))
+    let box = v.style(ui.Style { pad: ui.Insets.all(16.0), ..infinitzoom.look.panel(14.0) })
+    let words = v.style(infinitzoom.look.words(16.0, infinitzoom.look.FACE_STRONG, infinitzoom.look.INK))
+    let yes = if q.wish is .Delete { .. } { infinitzoom.host.worded("Move to Trash") } else { "Start recording" }
+    v.col("question-place", ui.Box { w: fixed(free_width(a)), h: .Hug, align: .Center, style: place }) { mut v =>
+        v.col("question", ui.Box { w: fixed(420.0), h: .Hug, gap: 14.0, style: box }) { mut v =>
+            v.text_box("text", q.text, fixed(388.0), .Hug, words)
+            v.row("answers", ui.Box { w: .Fill, h: .Hug, justify: .End, gap: 6.0 }) { mut v =>
+                tool(mut v, "no", "xmark", "Don't allow", false, .AnswerAgent(false))
+                tool(mut v, "yes", "checkmark", yes, true, .AnswerAgent(true))
+            }
+        }
+    }
+}
+
+priv fn draw_outline_opener(a: infinitzoom.app.App, mut v: ui.View<infinitzoom.app.Msg>) {
+    let place = v.style(ui.Style { pad: ui.Insets { left: 12.0, top: 12.0 + head_room(a), right: 0.0, bottom: 0.0 }, blocks_input: false, overlay: true })
+    let box = v.style(infinitzoom.look.panel(12.0))
+    v.col("opener", ui.Box { w: .Hug, h: .Hug, style: place }) { mut v =>
+        v.row("box", ui.Box { w: .Hug, h: .Hug, style: box }) { mut v =>
+            icon_tool(mut v, "open", "sidebar.left", "Show the outline", infinitzoom.look.INK, .ToggleOutline)
+        }
+    }
+}
+
+priv fn kind_icon(kind: infinitzoom.board.Kind) -> str {
+    match kind {
+        .Note => "note.text"
+        .Section => "rectangle.dashed"
+        .Image => "photo"
+        .Video => "film"
+        .Website => "globe"
+        .Document => "doc.text"
+        .Html => "macwindow"
+        .Code => "chevron.left.forwardslash.chevron.right"
+        .Markdown => "text.alignleft"
+    }
+}
+
+priv fn draw_outline(a: infinitzoom.app.App, mut v: ui.View<infinitzoom.app.Msg>) {
+    let wide = infinitzoom.app.OUTLINE_W.to_f32()
+    let place = v.style(ui.Style { pad: ui.Insets { left: 12.0, top: 12.0 + head_room(a), right: 0.0, bottom: 0.0 }, blocks_input: false, overlay: true })
+    let box = v.style(ui.Style { pad: ui.Insets.all(10.0), ..infinitzoom.look.panel(14.0) })
+    let name = v.style(ui.Style { pad: ui.Insets.xy(8.0, 6.0), radius: 8.0, bg: .Some(infinitzoom.look.color(infinitzoom.look.PANEL)), hover_bg: .Some(infinitzoom.look.color(infinitzoom.look.STAGE)), ..infinitzoom.look.words(20.0, infinitzoom.look.FACE_HEAD, infinitzoom.look.INK) })
+    let empty = v.style(ui.Style { pad: ui.Insets.xy(8.0, 6.0), ..infinitzoom.look.words(13.5, infinitzoom.look.FACE_BODY, infinitzoom.look.MUTED) })
+    let goal = v.style(ui.Style { pad: ui.Insets.xy(8.0, 5.0), radius: 8.0, bg: .Some(infinitzoom.look.color(infinitzoom.look.PANEL)), hover_bg: .Some(infinitzoom.look.color(infinitzoom.look.STAGE)), ..infinitzoom.look.words(13.5, infinitzoom.look.FACE_BODY, infinitzoom.look.MUTED) })
+    let tall = a.window_h.to_f32() - 24.0 - head_room(a) - foot(a)
+    v.col("outline", ui.Box { w: .Hug, h: .Hug, style: place }) { mut v =>
+        v.col("panel", ui.Box { w: fixed(wide), h: fixed(tall), gap: 6.0, style: box }) { mut v =>
+            v.row("top", ui.Box { align: .Center, gap: 2.0 }) { mut v =>
+                name_field(mut v, a.name_field, name)
+                icon_tool(mut v, "boards", "square.grid.2x2", "Your boards", infinitzoom.look.MUTED, .ToggleBoards)
+                icon_tool(mut v, "hide", "sidebar.left", "Hide the outline", infinitzoom.look.MUTED, .ToggleOutline)
+            }
+            v.text_field("goal", "What will they learn?", a.goal_field, ui.FieldSpec { h: fixed(32.0), style: goal }) { move change => .GoalChanged(move change) }
+            v.on_key(.Enter, ui.Mods {}, .DoneTyping)
+            if a.board.items.is_empty() {
+                v.text("empty", "Everything you add is listed here, in the order you'll present it.", empty)
+            }
+            v.scroll("list", ui.Box { h: .Fill, gap: 2.0 }) { mut v =>
+                for i in 0..a.board.items.len() { outline_row(a, i, mut v) }
+            }
+        }
+    }
+}
+
+priv fn name_field(mut v: ui.View<infinitzoom.app.Msg>, f: ui.TextField, style: ui.StyleId) {
+    v.text_field("name", "Board name", f, ui.FieldSpec { h: fixed(38.0), style }) { move change => .NameChanged(move change) }
+    v.on_key(.Enter, ui.Mods {}, .DoneTyping)
+}
+
+priv fn outline_row(a: infinitzoom.app.App, i: u64, mut v: ui.View<infinitzoom.app.Msg>) {
+    let item = a.board.items[i]
+    let chosen = a.selected == .Some(item.id)
+    let inside: f32 = if infinitzoom.lesson.section_of(a.board, item.id) is .Some(_) { 14.0 } else { 0.0 }
+    let section = item.kind is .Section
+    let row = v.style(ui.Style {
+        radius: 8.0
+        pad: ui.Insets { left: 8.0 + inside, top: 0.0, right: 4.0, bottom: 0.0 }
+        bg: if chosen { .Some(infinitzoom.look.faded(infinitzoom.look.MARK, 0.035)) } else { .None }
+        hover_bg: .Some(infinitzoom.look.faded(0xFFFFFFu32, 0.02))
+        clip_children: true
+    })
+    let ink = if chosen { infinitzoom.look.MARK } else if section { infinitzoom.look.SECTION_INKS[item.tint.to_u64() % 5] } else { infinitzoom.look.INK }
+    let face = if section || chosen { infinitzoom.look.FACE_STRONG } else { infinitzoom.look.FACE_BODY }
+    let words = v.style(infinitzoom.look.words(13.5, face, ink))
+    let planned = !item.needs.is_empty()
+    let room = infinitzoom.app.OUTLINE_W.to_f32() - (if chosen { 128.0 } else { 62.0 }) - inside
+    v.row_at("row", item.id, ui.Box { h: fixed(34.0), align: .Center, gap: 8.0, style: row }) { mut v =>
+        v.row("go", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+            symbol(mut v, "kind", if planned { "circle.dashed" } else { kind_icon(item.kind) }, 12.0, if chosen || planned { infinitzoom.look.MARK } else { infinitzoom.look.MUTED })
+            v.text_box("label", shortened(item.heading(), room), fixed(room), .Hug, words)
+        }
+        v.on_click(.FlyTo(item.id))
+        if chosen {
+            icon_tool(mut v, "up", "chevron.up", "Move earlier", infinitzoom.look.MUTED, .Reorder(false))
+            icon_tool(mut v, "down", "chevron.down", "Move later", infinitzoom.look.MUTED, .Reorder(true))
+        }
+    }
+}
+
+priv fn shortened(text: str, room: f32) -> str {
+    let most = (room / 7.4).to_u64()
+    if text.len() <= most { return text.clone() }
+    "${text[0..text.floor_char_boundary(most - 1)].trim()}…"
+}
+
+priv fn draw_item_bar(a: infinitzoom.app.App, mut v: ui.View<infinitzoom.app.Msg>) {
+    if a.journey is .Some(_) || !(a.drag is .Idle) { return }
+    let .Some(id) = a.selected else { return }
+    let .Some(item) = a.board.item(id) else { return }
+    let r = a.camera.to_screen(a.viewport(), item.area)
+    let left = left_edge(a)
+    let half: f64 = if item.kind is .Code { 335.0 } else if item.kind.is_written() { 290.0 } else { 210.0 }
+    let middle = std.num.clamp<f64>(r.center_x(), left.to_f64() + half, std.num.max<f64>(free_width(a).to_f64() - half - 12.0, left.to_f64() + half))
+    let top = std.num.clamp<f64>(r.y - 62.0, 12.0 + infinitzoom.app.title_height(), std.num.max<f64>(a.window_h - 140.0 - infinitzoom.app.STATUS_H, 12.0 + infinitzoom.app.title_height()))
+    let place = v.style(ui.Style { pad: ui.Insets { left: 0.0, top: top.to_f32(), right: 0.0, bottom: 0.0 }, blocks_input: false, overlay: true })
+    let bar = v.style(ui.Style { pad: ui.Insets.xy(6.0, 0.0), ..infinitzoom.look.panel(12.0) })
+    let title = v.style(ui.Style { pad: ui.Insets.xy(8.0, 6.0), radius: 7.0, bg: .Some(infinitzoom.look.color(infinitzoom.look.STAGE)), ..infinitzoom.look.words(13.5, infinitzoom.look.FACE_BODY, infinitzoom.look.INK) })
+    v.col("item-place", ui.Box { w: fixed(middle.to_f32() * 2.0), h: .Hug, align: .Center, style: place }) { mut v =>
+        v.row("item-bar", ui.Box { w: .Hug, h: fixed(46.0), align: .Center, gap: 2.0, style: bar }) { mut v =>
+            if a.live_page == .Some(id) && !item.kind.is_written() {
+                icon_tool(mut v, "back", "chevron.left", "Page back", infinitzoom.look.INK, .PageAction(0))
+                icon_tool(mut v, "next", "chevron.right", "Page forward", infinitzoom.look.INK, .PageAction(1))
+                icon_tool(mut v, "reload", "arrow.clockwise", "Reload", infinitzoom.look.INK, .PageAction(2))
+                divider(mut v, "d0")
+            }
+            match item.kind {
+                .Note => {
+                    tool(mut v, "edit", "pencil", "Write", false, .Edit)
+                    if !item.needs.is_empty() { tool(mut v, "file", "photo.on.rectangle", "Add it", true, .Use(.Files)); icon_tool(mut v, "have", "checkmark", "Keep this as a note", infinitzoom.look.INK, .HaveIt) }
+                    if infinitzoom.lesson.bullets(item.body) > 0 { icon_tool(mut v, "reveal", "list.bullet.indent", "Show bullets one at a time", lit(item.reveal), .ToggleReveal) }
+                    tints(item, infinitzoom.look.PAPERS, mut v)
+                }
+                .Section => {
+                    v.text_field("title", "Section name", a.title_field, ui.FieldSpec { w: fixed(180.0), h: fixed(32.0), style: title }) { move change => .TitleChanged(move change) }
+                    v.on_key(.Enter, ui.Mods {}, .DoneTyping)
+                    tints(item, infinitzoom.look.SECTION_INKS, mut v)
+                }
+                .Html | .Code | .Markdown => {
+                    tool(mut v, "edit", "pencil", if a.source == .Some(id) { "Done" } else { "Edit" }, false, .Edit)
+                    if infinitzoom.runner.can_run(item) { tool(mut v, "run", if a.is_running(id) { "stop.fill" } else { "play.fill" }, if a.is_running(id) { "Stop" } else { "Run" }, false, .Run) }
+                    if item.kind is .Html && a.live_page == .Some(id) { icon_tool(mut v, "again", "arrow.clockwise", "Play it from the start", infinitzoom.look.INK, .PageAction(2)) }
+                    if item.kind is .Code { tool(mut v, "language", "chevron.down", infinitzoom.content.label_of(item.language), false, .LanguageMenu) }
+                    v.text_field("title", if item.kind is .Code { "File name" } else { "Name" }, a.title_field, ui.FieldSpec { w: fixed(150.0), h: fixed(32.0), style: title }) { move change => .TitleChanged(move change) }
+                    v.on_key(.Enter, ui.Mods {}, .DoneTyping)
+                    if item.kind is .Code { tints(item, infinitzoom.content.CODE_PAPERS, mut v) }
+                    if item.kind is .Markdown { tints(item, infinitzoom.look.PAPERS, mut v) }
+                }
+                _ => {
+                    v.text_field("title", "Name", a.title_field, ui.FieldSpec { w: fixed(200.0), h: fixed(32.0), style: title }) { move change => .TitleChanged(move change) }
+                    v.on_key(.Enter, ui.Mods {}, .DoneTyping)
+                }
+            }
+            divider(mut v, "d1")
+            icon_tool(mut v, "copy", "plus.square.on.square", "Duplicate", infinitzoom.look.INK, .Duplicate)
+            icon_tool(mut v, "delete", "trash", "Delete", infinitzoom.look.DANGER, .Delete)
+        }
+    }
+}
+
+priv fn tints(item: infinitzoom.board.Item, colors: [u32; 5], mut v: ui.View<infinitzoom.app.Msg>) {
+    for i in 0..5u64 {
+        let on = item.tint.to_u64() == i
+        let dot = v.style(ui.Style {
+            bg: .Some(infinitzoom.look.color(colors[i]))
+            radius: 9.0
+            border_w: if on { 3.0 } else { 1.0 }
+            border: .Some(infinitzoom.look.color(if on { infinitzoom.look.PANEL } else { infinitzoom.look.MUTED }))
+        })
+        let halo = v.style(ui.Style { radius: 12.0, border_w: if on { 2.0 } else { 0.0 }, border: .Some(infinitzoom.look.color(infinitzoom.look.MARK)) })
+        v.row_at("tint", i, ui.Box { w: fixed(26.0), h: fixed(26.0), align: .Center, justify: .Center, style: halo }) { mut v =>
+            v.rect("dot", ui.Box { w: fixed(18.0), h: fixed(18.0), style: dot })
+        }
+        v.on_click(.Tint(i.to_u8()))
+        v.describe_click_label("Color ${i + 1}")
+    }
+}
+
+priv fn draw_address(a: infinitzoom.app.App, mut v: ui.View<infinitzoom.app.Msg>) {
+    let place = v.style(ui.Style { ..layer(a, left_edge(a), 0.0) })
+    let box = v.style(ui.Style { pad: ui.Insets.all(10.0), ..infinitzoom.look.panel(14.0) })
+    let field = v.style(ui.Style { pad: ui.Insets.xy(12.0, 8.0), radius: 8.0, bg: .Some(infinitzoom.look.color(infinitzoom.look.STAGE)), ..infinitzoom.look.words(15.0, infinitzoom.look.FACE_BODY, infinitzoom.look.INK) })
+    v.col("address-place", ui.Box { w: fixed(free_width(a)), h: fixed(a.window_h.to_f32() - 64.0), justify: .End, align: .Center, style: place }) { mut v =>
+        v.row("address", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 8.0, style: box }) { mut v =>
+            v.text_field("url", "Type a web address or a search", a.address_field, ui.FieldSpec { w: fixed(380.0), h: fixed(38.0), style: field }) { move change => .AddressChanged(move change) }
+            v.on_key(.Enter, ui.Mods {}, .AddAddress)
+            tool(mut v, "add", "plus", "Add website", true, .AddAddress)
+        }
+    }
+}
+
+priv fn draw_boards(a: infinitzoom.app.App, mut v: ui.View<infinitzoom.app.Msg>) {
+    let place = v.style(ui.Style { pad: ui.Insets { left: infinitzoom.app.OUTLINE_W.to_f32() + 24.0, top: 12.0 + head_room(a), right: 0.0, bottom: 0.0 }, blocks_input: false, overlay: true })
+    let box = v.style(ui.Style { pad: ui.Insets.all(10.0), ..infinitzoom.look.panel(14.0) })
+    let head = v.style(ui.Style { pad: ui.Insets.xy(8.0, 4.0), ..infinitzoom.look.words(20.0, infinitzoom.look.FACE_HEAD, infinitzoom.look.INK) })
+    let tall = std.num.min<f32>(a.boards.len().to_f32() * 38.0, a.window_h.to_f32() - 220.0)
+    v.col("boards-place", ui.Box { w: .Hug, h: .Hug, style: place }) { mut v =>
+        v.col("boards", ui.Box { w: fixed(280.0), h: .Hug, gap: 6.0, style: box }) { mut v =>
+            v.text("title", "Your boards", head)
+            v.scroll("all", ui.Box { h: fixed(tall), gap: 2.0 }) { mut v =>
+                for i in 0..a.boards.len() {
+                    let on = a.boards[i].id == a.board_id
+                    let row = v.style(ui.Style {
+                        radius: 8.0
+                        pad: ui.Insets.xy(8.0, 0.0)
+                        bg: if on { .Some(infinitzoom.look.faded(infinitzoom.look.MARK, 0.035)) } else { .None }
+                        hover_bg: .Some(infinitzoom.look.faded(0xFFFFFFu32, 0.02))
+                    })
+                    let words = v.style(infinitzoom.look.words(14.0, infinitzoom.look.FACE_BODY, if on { infinitzoom.look.MARK } else { infinitzoom.look.INK }))
+                    v.row_ix(i, ui.Box { h: fixed(36.0), align: .Center, style: row }) { mut v =>
+                        v.row("open", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
+                            v.text("name", shortened(a.boards[i].name, 200.0), words)
+                        }
+                        v.on_click(.OpenBoard(a.boards[i].id.clone()))
+                        if !on { icon_tool(mut v, "remove", "trash", "Move ${a.boards[i].name} to ${infinitzoom.host.worded("the Trash")}", infinitzoom.look.MUTED, .DeleteBoard(a.boards[i].id.clone())) }
+                    }
+                }
+            }
+            tool(mut v, "new", "plus", "New board", true, .NewBoard)
+        }
+    }
+}
+
+priv fn draw_welcome(a: infinitzoom.app.App, mut v: ui.View<infinitzoom.app.Msg>) {
+    let place = v.style(ui.Style { pad: ui.Insets { left: left_edge(a), top: 0.0, right: 12.0, bottom: 60.0 }, blocks_input: false, overlay: true })
+    let head = v.style(infinitzoom.look.words(40.0, infinitzoom.look.FACE_HEAD, infinitzoom.look.INK))
+    let body = v.style(infinitzoom.look.words(16.0, infinitzoom.look.FACE_BODY, infinitzoom.look.MUTED))
+    v.col("welcome", ui.Box { w: fixed(free_width(a)), h: fixed(a.window_h.to_f32()), align: .Center, justify: .Center, gap: 12.0, style: place }) { mut v =>
+        v.text("head", "Drop your lesson here", head)
+        v.text("one", "Drag in images, videos, PDFs, HTML or code, or paste a link. Double-click anywhere to write a note.", body)
+        v.text("two", "Click anything to fly to it. Press Escape to see the whole board again.", body)
+    }
+}
+
+priv fn clock(seconds: f64) -> str {
+    let all = seconds.to_u64()
+    let rest = all % 60
+    let pad = if rest < 10 { "0" } else { "" }
+    "${all / 60}:$pad$rest"
+}
+
+priv fn draw_player(a: infinitzoom.app.App, mut v: ui.View<infinitzoom.app.Msg>) {
+    let .Some(p) = a.playing else { return }
+    if a.focus != .Some(p.item) || a.journey is .Some(_) || a.panel is .Address || a.panel is .Record { return }
+    if a.presenting && (p.running || !(a.tape is .Idle)) { return }
+    let edge = if a.presenting { 0.0 } else { left_edge(a) }
+    let place = v.style(ui.Style { ..layer(a, edge, 0.0) })
+    let bar = v.style(ui.Style { pad: ui.Insets.xy(8.0, 0.0), ..infinitzoom.look.panel(12.0) })
+    let words = v.style(ui.Style { font: ui.Font { tabular_digits: true, ..ui.Font.sized(13.0, infinitzoom.look.FACE_BODY) }, color: .Some(infinitzoom.look.color(infinitzoom.look.MUTED)) })
+    let track = v.style(ui.Style { bg: .Some(infinitzoom.look.color(infinitzoom.look.PANEL_LINE)), radius: 3.0, clip_children: true })
+    let done = v.style(ui.Style { bg: .Some(infinitzoom.look.color(infinitzoom.look.ACCENT)), radius: 3.0 })
+    let wide: f32 = 340.0
+    let part = if p.length > 0.0 { std.num.clamp<f64>(p.at / p.length, 0.0, 1.0) } else { 0.0 }
+    v.col("player-place", ui.Box { w: fixed(free_width(a)), h: fixed(a.window_h.to_f32() - 60.0), justify: .End, align: .Center, style: place }) { mut v =>
+        v.row("player", ui.Box { w: .Hug, h: fixed(46.0), align: .Center, gap: 8.0, style: bar }) { mut v =>
+            icon_tool(mut v, "toggle", if p.running { "pause.fill" } else { "play.fill" }, if p.running { "Pause" } else { "Play" }, infinitzoom.look.INK, .TogglePlay)
+            v.text("at", clock(p.at), words)
+            v.col("seek", ui.Box { w: fixed(wide), h: fixed(30.0), justify: .Center }) { mut v =>
+                v.row("track", ui.Box { w: fixed(wide), h: fixed(6.0), style: track }) { mut v =>
+                    v.rect("done", ui.Box { w: fixed(wide * part.to_f32()), h: fixed(6.0), style: done })
+                }
+            }
+            v.on_input { move ev =>
+                let goal = std.num.clamp<f64>((ev.x / wide).to_f64(), 0.0, 1.0)
+                match ev.kind {
+                    .Down { .. } => .Send(.Seek(goal))
+                    .Up { .. } => .Take
+                    _ => .Pass
+                }
+            }
+            v.text("length", clock(p.length), words)
+            if !a.presenting {
+                let cut = if a.board.item(p.item) is .Some(item) { item.starts > 0.0 || item.ends > 0.0 } else { false }
+                icon_tool(mut v, "from", "arrow.left.to.line", "Start the clip here", infinitzoom.look.INK, .ClipStart)
+                icon_tool(mut v, "to", "arrow.right.to.line", "End the clip here", infinitzoom.look.INK, .ClipEnd)
+                if cut { icon_tool(mut v, "whole", "arrow.uturn.backward", "Use the whole video", infinitzoom.look.MARK, .ClipWhole) }
+            }
+            icon_tool(mut v, "mute", if p.muted { "speaker.slash.fill" } else { "speaker.wave.2.fill" }, if p.muted { "Turn sound on" } else { "Turn sound off" }, infinitzoom.look.INK, .ToggleMute)
+        }
+    }
+}
+
+priv fn draw_notice(a: infinitzoom.app.App, mut v: ui.View<infinitzoom.app.Msg>) {
+    let .Some(text) = a.notice else { return }
+    let place = v.style(layer(a, 12.0, 24.0 + head_room(a)))
+    let box = v.style(ui.Style { pad: ui.Insets.xy(16.0, 12.0), ..infinitzoom.look.panel(12.0) })
+    let words = v.style(infinitzoom.look.words(14.0, infinitzoom.look.FACE_BODY, infinitzoom.look.INK))
+    v.col("notice-place", ui.Box { w: fixed(free_width(a)), h: .Hug, align: .Center, style: place }) { mut v =>
+        v.row("notice", ui.Box { w: .Hug, h: .Hug, style: box }) { mut v => v.text("text", text, words) }
+        v.on_click(.DismissNotice)
+    }
+}

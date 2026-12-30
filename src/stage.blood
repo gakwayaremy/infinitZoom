@@ -1,0 +1,221 @@
+namespace infinitzoom.stage
+
+pub extern service Stage {
+    fn start(host: u64) -> u64 = "iz_start"
+    fn next(mut kind: u64, mut item: u64, mut x: f64, mut y: f64, mut a: f64, mut text_len: u64) -> u64 = "iz_next"
+    fn take_text(mut out: [u8]) -> u64 = "iz_take_text"
+    fn resources(mut out: [u8]) -> u64 = "iz_resources"
+    fn fonts(head: [u8], body: [u8]) = "iz_fonts"
+    fn wrap(text: [u8], head: u64, width: f64, mut ends: [u32]) -> u64 = "iz_wrap"
+    fn presenting(on: u64) = "iz_presenting"
+    fn fullscreen(on: u64) = "iz_fullscreen"
+    fn trash(path: [u8]) -> u64 = "iz_trash"
+    fn paste() -> u64 = "iz_paste"
+    fn pick_files() = "iz_pick_files"
+    fn media_size(path: [u8], video: u64, mut w: f64, mut h: f64) -> u64 = "iz_media_size"
+    fn store(from: [u8], to: [u8], token: u64) = "iz_store"
+    fn decode(path: [u8], video: u64, side: u64, token: u64) = "iz_decode"
+    fn paint_words(rows: [u8], ink: u64, width: f64, scale: f64, token: u64) = "iz_paint_words"
+    fn take_pixels(token: u64, mut out: [u8]) -> u64 = "iz_take_pixels"
+    fn page_open(item: u64, address: [u8], w: f64, h: f64) = "iz_page_open"
+    fn card_open(item: u64, path: [u8], source: [u8], w: f64, h: f64, swap: u64) = "iz_card_open"
+    fn run(item: u64, token: u64, file: [u8], script: [u8], code: [u8]) = "iz_run"
+    fn run_stop(item: u64) = "iz_run_stop"
+    fn gather(page: [u8], folder: [u8]) -> u64 = "iz_gather"
+    fn source_show(item: u64, title: [u8], text: [u8]) -> u64 = "iz_source_show"
+    fn source_hide() = "iz_source_hide"
+    fn page_show(item: u64, x: f64, y: f64, w: f64, h: f64, zoom: f64, radius: f64) = "iz_page_show"
+    fn page_hide(item: u64) = "iz_page_hide"
+    fn page_close(item: u64) = "iz_page_close"
+    fn page_go(item: u64, action: u64) = "iz_page_go"
+    fn page_photo(item: u64, path: [u8], side: u64, token: u64) = "iz_page_photo"
+    fn video_open(item: u64, path: [u8]) = "iz_video_open"
+    fn video_play(item: u64, on: u64) = "iz_video_play"
+    fn video_seek(item: u64, seconds: f64) = "iz_video_seek"
+    fn video_mute(item: u64, on: u64) = "iz_video_mute"
+    fn video_clock(item: u64, mut at: f64, mut length: f64) -> u64 = "iz_video_clock"
+    fn video_frame(item: u64) -> u64 = "iz_video_frame"
+    fn video_close(item: u64) = "iz_video_close"
+    fn video_range(item: u64, from: f64, to: f64, rewind: u64) = "iz_video_range"
+    fn pointer(mut x: f64, mut y: f64) = "iz_pointer"
+    fn tool(tool: u64) = "iz_tool"
+    fn ink_view(x: f64, y: f64, zoom: f64) = "iz_ink_view"
+    fn ink_clear() -> u64 = "iz_ink_clear"
+    fn camera(layout: u64) = "iz_camera"
+    fn camera_look(numbers: [f64]) = "iz_camera_look"
+    fn menu(rows: [u8]) = "iz_menu"
+    fn controls_show(rows: [u8]) = "iz_controls_show"
+    fn controls_hide() = "iz_controls_hide"
+    fn recording_path(name: [u8], mut out: [u8]) -> u64 = "iz_recording_path"
+    fn record_start(path: [u8], whole: u64, mic: u64) = "iz_record_start"
+    fn record_stop() = "iz_record_stop"
+    fn record_settle() = "iz_record_settle"
+    fn record_pause() = "iz_record_pause"
+    fn record_resume() = "iz_record_resume"
+    fn record_cut(at: f64) = "iz_record_cut"
+    fn record_time() -> f64 = "iz_record_time"
+    fn captions(path: [u8], token: u64) = "iz_captions"
+    fn serve(path: [u8]) -> u64 = "iz_serve"
+    fn reply(token: u64, line: [u8]) = "iz_reply"
+    fn call(path: [u8], line: [u8]) -> u64 = "iz_call"
+    fn call_take(mut out: [u8]) -> u64 = "iz_call_take"
+    fn snapshot(token: u64) = "iz_snapshot"
+    fn copy(text: [u8]) = "iz_copy"
+    fn exists(path: [u8]) -> u64 = "iz_exists"
+    fn clock(mut out: [u8]) -> u64 = "iz_clock"
+    fn attention() = "iz_attention"
+    fn program(mut out: [u8]) -> u64 = "iz_program"
+    fn append(path: [u8], line: [u8]) = "iz_append"
+    fn reveal(path: [u8]) = "iz_reveal"
+    fn script_show(item: u64, title: [u8], text: [u8]) = "iz_script_show"
+    fn script_hide() = "iz_script_hide"
+    fn guide_show(rows: [u8]) = "iz_guide_show"
+    fn guide_hide() = "iz_guide_hide"
+    fn note_open(item: u64, text: [u8], ink: u64, paper: u64) = "iz_note_open"
+    fn note_place(x: f64, y: f64, w: f64, h: f64, zoom: f64) = "iz_note_place"
+    fn note_close() = "iz_note_close"
+}
+
+pub extern service Frames {
+    fn size(item: u64, mut w: f64, mut h: f64) -> u64 = "iz_frame_size"
+    fn take(item: u64, mut out: [u8]) -> u64 = "iz_frame_take"
+    fn page_clip(x: f64, y: f64, w: f64, h: f64) = "iz_page_clip"
+    fn already_open(path: [u8]) -> u64 = "iz_already_open"
+}
+
+pub struct Frame { pub pixels: Vec<u8>, pub w: u64, pub h: u64 }
+
+pub fn frame(item: u64) -> Option<Frame> needs { Frames } {
+    let w: f64 = 0.0
+    let h: f64 = 0.0
+    if Frames.size(item, mut w, mut h) == 0 { return .None }
+    let pixels = Vec.filled<u8>(w.to_u64() * h.to_u64() * 4, 0u8)
+    if Frames.take(item, mut pixels) != pixels.len() { return .None }
+    .Some(Frame { pixels: move pixels, w: w.to_u64(), h: h.to_u64() })
+}
+
+@derive(Eq, Show)
+pub enum Event {
+    Pinch { x: f64, y: f64, factor: f64 }
+    Files { paths: Vec<str>, x: f64, y: f64 }
+    Text { text: str, x: f64, y: f64 }
+    Pixels { token: u64, w: u64, h: u64 }
+    PixelsFailed { token: u64 }
+    PageTitle { item: u64, title: str }
+    PageLoaded { item: u64 }
+    PageAddress { item: u64, address: str }
+    NoteText { item: u64, text: str }
+    NoteDone
+    Leave
+    Step { forward: bool }
+    Stored { token: u64, ok: bool }
+    Pan { dx: f64, dy: f64, zooming: bool }
+    ScriptText { item: u64, text: str }
+    RecordingStarted
+    RecordingSaved { path: str }
+    RecordingFailed { why: str }
+    RecordingCancelled
+    CameraRefused { why: str }
+    CameraNext
+    CameraMenu
+    SourceText { item: u64, text: str }
+    SourceDone
+    RunAsked { item: u64 }
+    JumpAsked { item: u64 }
+    Ran { item: u64, token: u64, running: bool, code: i64, text: str }
+    Chosen { code: u64, value: f64 }
+    RecordingPaused
+    RetakeAsked
+    Asked { token: u64, line: str }
+    Snapshot { token: u64, picture: str }
+    Words { token: u64, text: str }
+    NoWords { token: u64, why: str }
+    Frame
+}
+
+pub fn next_event() -> Option<Event> needs { Stage } {
+    let kind: u64 = 0
+    let item: u64 = 0
+    let x: f64 = 0.0
+    let y: f64 = 0.0
+    let a: f64 = 0.0
+    let size: u64 = 0
+    if Stage.next(mut kind, mut item, mut x, mut y, mut a, mut size) == 0 { return .None }
+    let bytes = Vec.filled<u8>(size, 0u8)
+    let _ = Stage.take_text(mut bytes)
+    let text = std.text.from_utf8(bytes) ?? ""
+    .Some(match kind {
+        1 => Event.Pinch { x, y, factor: a }
+        2 => Event.Files { paths: text.split("\n"), x, y }
+        3 => Event.Text { text, x, y }
+        4 => Event.Pixels { token: item, w: x.to_u64(), h: y.to_u64() }
+        5 => Event.PixelsFailed { token: item }
+        6 => Event.PageTitle { item, title: text }
+        7 => Event.PageLoaded { item }
+        8 => Event.NoteText { item, text }
+        9 => Event.NoteDone
+        10 => Event.Leave
+        11 => Event.Step { forward: a > 0.0 }
+        12 => Event.Stored { token: item, ok: a > 0.0 }
+        15 => Event.Pan { dx: x, dy: y, zooming: item == 1 }
+        16 => Event.ScriptText { item, text }
+        17 => if a > 2.5 { Event.RecordingPaused } else if a > 1.5 { Event.RecordingSaved { path: text } } else if a > 0.5 { Event.RecordingStarted } else if a < 0.0 { Event.RecordingFailed { why: text } } else { Event.RecordingCancelled }
+        18 => Event.CameraRefused { why: text }
+        19 => Event.CameraNext
+        20 => Event.Asked { token: item, line: text }
+        21 => Event.Snapshot { token: item, picture: text }
+        22 => if a > 0.0 { Event.Words { token: item, text } } else { Event.NoWords { token: item, why: text } }
+        23 => Event.RetakeAsked
+        24 => Event.Chosen { code: item, value: a }
+        25 => Event.CameraMenu
+        26 => Event.SourceText { item, text }
+        27 => Event.SourceDone
+        28 => Event.RunAsked { item }
+        30 => Event.JumpAsked { item }
+        29 => Event.Ran { item, token: x.to_u64(), running: y > 0.0, code: a.to_i64(), text }
+        14 => Event.PageAddress { item, address: text }
+        _ => Event.Frame
+    })
+}
+
+pub fn font_folder() -> str needs { Stage } {
+    let bytes = Vec.filled<u8>(4096, 0u8)
+    let size = Stage.resources(mut bytes)
+    bytes.truncate(size)
+    std.text.from_utf8(bytes) ?? ""
+}
+
+pub fn recording_path(name: str) -> str needs { Stage } {
+    let bytes = Vec.filled<u8>(4096, 0u8)
+    let size = Stage.recording_path(std.bytes.of_str(name), mut bytes)
+    bytes.truncate(size)
+    std.text.from_utf8(bytes) ?? ""
+}
+
+pub fn clock() -> str needs { Stage } {
+    let bytes = Vec.filled<u8>(64, 0u8)
+    let size = Stage.clock(mut bytes)
+    bytes.truncate(size)
+    std.text.from_utf8(bytes) ?? ""
+}
+
+pub fn program() -> str needs { Stage } {
+    let bytes = Vec.filled<u8>(4096, 0u8)
+    let size = Stage.program(mut bytes)
+    bytes.truncate(size)
+    std.text.from_utf8(bytes) ?? ""
+}
+
+pub fn wrapped(text: str, head: bool, width: f64) -> Vec<str> needs { Stage } {
+    let lines: Vec<str> = []
+    if text.is_empty() { return lines }
+    let ends = Vec.filled<u32>(400, 0u32)
+    let count = Stage.wrap(std.bytes.of_str(text), if head { 1 } else { 0 }, width, mut ends)
+    let from: u64 = 0
+    for i in 0..count {
+        let to = ends[i].to_u64()
+        lines.push(text[from..to].clone())
+        from = to
+    }
+    lines
+}

@@ -1,0 +1,275 @@
+namespace infinitzoom.canvas_view
+
+priv fn whole_point(size: f64, moving: bool) -> f32 { (if moving { std.f64.floor(size) } else { size }).to_f32() }
+priv fn px(value: f64) -> ui.Sizing { ui.Sizing.Fixed { pt: value.to_f32() } }
+
+pub fn draw(a: infinitzoom.app.App, mut v: ui.View<infinitzoom.app.Msg>) {
+    let view = a.viewport()
+    let window = infinitzoom.camera.Area { x: 0.0, y: 0.0, w: view.w, h: view.h }
+    let floor = v.style(ui.Style { bg: .Some(infinitzoom.look.color(infinitzoom.look.STAGE)), clip_children: true })
+    v.stack("stage", ui.Box { w: px(view.w), h: px(view.h), style: floor }) { mut v =>
+        draw_grid(a, view, mut v)
+        for i in layered(a.board, true) { draw_item(a, i, view, window, mut v) }
+        for i in layered(a.board, false) { draw_item(a, i, view, window, mut v) }
+        draw_selection(a, view, mut v)
+    }
+    v.on_input { move ev => reply(a, ev) }
+}
+
+priv fn reply(a: infinitzoom.app.App, ev: ui.InputEvent) -> ui.Reply<infinitzoom.app.Msg> {
+    let x = ev.x.to_f64()
+    let y = ev.y.to_f64()
+    match ev.kind {
+        .Down { button, clicks } => if button == .Left { .Send(.Down { x, y, clicks }) } else if button == .Right && a.presenting { .Send(.PresenterMenu) } else { .Pass }
+        .Move => if a.drag is .Idle { .Pass } else { .Send(.Move { x, y }) }
+        .Up { button } => if button == .Left { .Send(.Up { x, y }) } else { .Pass }
+        .Cancel => .Send(.LostPointer)
+        .Wheel { dx, dy, precise } => .Send(.Wheel { x, y, dx: dx.to_f64(), dy: dy.to_f64(), zooming: ev.mods.cmd || !precise })
+        _ => .Pass
+    }
+}
+
+priv fn layered(b: infinitzoom.board.Board, sections: bool) -> Vec<u64> {
+    let picks: Vec<u64> = []
+    for i in 0..b.items.len() { if (b.items[i].kind is .Section) == sections { picks.push(i) } }
+    picks.sort_by({ (one: u64, two: u64) -> Ordering => b.items[one].level.cmp(b.items[two].level) })
+    picks
+}
+
+priv fn draw_grid(a: infinitzoom.app.App, view: infinitzoom.camera.Viewport, mut v: ui.View<infinitzoom.app.Msg>) {
+    if a.presenting { return }
+    let gap: f64 = 100.0
+    while gap * a.camera.zoom < 60.0 { gap = gap * 4.0 }
+    while gap * a.camera.zoom > 240.0 { gap = gap / 4.0 }
+    let step = gap * a.camera.zoom
+    let first_x = -(a.camera.world_x(view, 0.0) / gap - std.f64.floor(a.camera.world_x(view, 0.0) / gap)) * step
+    let first_y = -(a.camera.world_y(view, 0.0) / gap - std.f64.floor(a.camera.world_y(view, 0.0) / gap)) * step
+    let pen = ui.canvas.StrokeStyle.plain(infinitzoom.look.color(infinitzoom.look.GRID))
+    v.canvas("grid", ui.Size { w: view.w.to_f32(), h: view.h.to_f32() }) { mut c, _ =>
+        let x = first_x
+        while x < view.w {
+            c.line(ui.canvas.Pt.new(x.to_f32(), 0.0), ui.canvas.Pt.new(x.to_f32(), view.h.to_f32()), pen)
+            x += step
+        }
+        let y = first_y
+        while y < view.h {
+            c.line(ui.canvas.Pt.new(0.0, y.to_f32()), ui.canvas.Pt.new(view.w.to_f32(), y.to_f32()), pen)
+            y += step
+        }
+    }
+}
+
+priv fn draw_item(a: infinitzoom.app.App, i: u64, view: infinitzoom.camera.Viewport, window: infinitzoom.camera.Area, mut v: ui.View<infinitzoom.app.Msg>) {
+    let item = a.board.items[i]
+    let r = a.camera.to_screen(view, item.area)
+    if !r.overlaps(window) || r.w < 1.0 || r.h < 1.0 { return }
+    v.row_at("item", item.id, ui.Box { w: px(r.x + r.w), h: px(r.y + r.h), justify: .End, align: .End }) { mut v =>
+        match item.kind {
+            .Section => draw_section(a, item, r, a.camera.zoom, mut v)
+            .Note => draw_note(a, item, r, mut v)
+            .Image | .Video => draw_picture(a, item, r, mut v)
+            .Website | .Document => draw_page(a, item, r, mut v)
+            .Html | .Code | .Markdown => draw_written(a, item, r, mut v)
+        }
+    }
+}
+
+priv fn draw_section(a: infinitzoom.app.App, item: infinitzoom.board.Item, r: infinitzoom.camera.Area, zoom: f64, mut v: ui.View<infinitzoom.app.Msg>) {
+    let ink = infinitzoom.look.SECTION_INKS[item.tint.to_u64() % 5]
+    let size = std.num.clamp<f64>(46.0 * zoom, 14.0, 120.0)
+    let pad = std.num.clamp<f64>(26.0 * zoom, 8.0, 60.0)
+    let zone = v.style(ui.Style {
+        bg: .Some(infinitzoom.look.faded(ink, 0.018))
+        border: .Some(infinitzoom.look.faded(ink, 0.30))
+        border_w: 1.5
+        radius: std.num.min<f64>(24.0 * zoom, 28.0).to_f32()
+        pad: ui.Insets.xy(pad.to_f32(), (pad * 0.6).to_f32())
+        clip_children: true
+    })
+    let title = v.style(infinitzoom.look.words(size.to_f32(), infinitzoom.look.FACE_HEAD, ink))
+    v.col("zone", ui.Box { w: px(r.w), h: px(r.h), style: zone }) { mut v =>
+        if r.w > 50.0 {
+            let grow = size / 30.0
+            let foreign = !infinitzoom.host.draws_every_script(infinitzoom.host.os()) && infinitzoom.host.is_beyond_latin(item.heading())
+            if !((a.zooming || foreign) && words_picture(a, item.id, grow, mut v)) { v.text("name", item.heading(), title) }
+        }
+    }
+}
+
+priv fn draw_note(a: infinitzoom.app.App, item: infinitzoom.board.Item, r: infinitzoom.camera.Area, mut v: ui.View<infinitzoom.app.Msg>) {
+    let zoom = a.camera.zoom
+    let paper = v.style(ui.Style {
+        bg: .Some(ui.Color.over_srgb(infinitzoom.look.color(infinitzoom.look.STAGE), infinitzoom.look.color(infinitzoom.look.PAPERS[item.tint.to_u64() % 5]), if item.needs.is_empty() { 1.0 } else { 0.85 }))
+        radius: (8.0 * zoom).to_f32()
+        pad: ui.Insets.all((infinitzoom.app.NOTE_PAD * zoom).to_f32())
+        clip_children: true
+    })
+    v.stack("card", ui.Box { w: px(r.w), h: px(r.h) }) { mut v =>
+        v.col("paper", ui.Box { w: px(r.w), h: px(r.h), style: paper }) { mut v => note_words(a, item, r, mut v) }
+        if !item.needs.is_empty() && !a.presenting { draw_needs(a, item, r, mut v) }
+    }
+}
+
+priv fn note_words(a: infinitzoom.app.App, item: infinitzoom.board.Item, r: infinitzoom.camera.Area, mut v: ui.View<infinitzoom.app.Msg>) {
+    let zoom = a.camera.zoom
+    let head = v.style(infinitzoom.look.words((30.0 * zoom).to_f32(), infinitzoom.look.FACE_HEAD, infinitzoom.look.PAPER_INK))
+    let body = v.style(infinitzoom.look.words((19.0 * zoom).to_f32(), infinitzoom.look.FACE_BODY, infinitzoom.look.PAPER_INK))
+    let hint = v.style(ui.Style { opacity: 0.45, ..infinitzoom.look.words((30.0 * zoom).to_f32(), infinitzoom.look.FACE_HEAD, infinitzoom.look.PAPER_INK) })
+    let editing = a.editing == .Some(item.id)
+    let stepped = a.presenting && item.reveal
+    let fresh = v.style(ui.Style { opacity: std.num.max<f64>(a.reveal_part(), 0.02).to_f32(), ..infinitzoom.look.words((19.0 * zoom).to_f32(), infinitzoom.look.FACE_BODY, infinitzoom.look.PAPER_INK) })
+    if editing || zoom * 30.0 < 3.0 { return }
+    if item.body.trim().is_empty() { v.text("hint", "Double-click to write", hint); return }
+    let foreign = !infinitzoom.host.draws_every_script(infinitzoom.host.os()) && infinitzoom.host.is_beyond_latin(item.body)
+    if !stepped && (a.zooming || zoom < 0.5 || foreign) && words_picture(a, item.id, zoom, mut v) { return }
+    if a.sheets.get_view(item.id) is .Some(sheet) {
+        let shown = a.rows_shown(item, sheet.rows)
+        let newest = if stepped { last_dot(sheet.rows, shown) } else { shown }
+        for n in 0..shown {
+            let row = sheet.rows[n]
+            let ink = if n >= newest { fresh } else { body }
+            let tall = if row.head { infinitzoom.app.HEAD_LINE } else { infinitzoom.app.BODY_LINE }
+            v.row_ix(n, ui.Box { h: px(tall * zoom), align: .Center }) { mut v =>
+                if row.indent && zoom * 19.0 >= 3.0 {
+                    v.row("bullet", ui.Box { w: px(infinitzoom.app.BULLET_W * zoom) }) { mut v => if row.dot { v.text("dot", "•", ink) } }
+                }
+                if zoom * 19.0 >= 3.0 || row.head {
+                    if !row.text.is_empty() { v.text_box("line", row.text.trim_end(), px(r.w * 1.2), .Hug, if row.head { head } else { ink }) }
+                }
+            }
+        }
+    }
+}
+
+priv fn last_dot(rows: Vec<infinitzoom.app.Row>, shown: u64) -> u64 {
+    let at = shown
+    for n in 0..shown { if rows[n].dot { at = n } }
+    at
+}
+
+priv fn draw_needs(a: infinitzoom.app.App, item: infinitzoom.board.Item, r: infinitzoom.camera.Area, mut v: ui.View<infinitzoom.app.Msg>) {
+    let zoom = a.camera.zoom
+    if zoom * 17.0 < 4.0 { return }
+    let size = whole_point(17.0 * zoom, a.zooming)
+    let place = v.style(ui.Style { pad: ui.Insets.all((20.0 * zoom).to_f32()), overlay: true, blocks_input: false })
+    let chip = v.style(ui.Style { bg: .Some(infinitzoom.look.color(infinitzoom.look.PANEL)), radius: (9.0 * zoom).to_f32(), pad: ui.Insets.xy((14.0 * zoom).to_f32(), (9.0 * zoom).to_f32()) })
+    let words = v.style(infinitzoom.look.words(size, infinitzoom.look.FACE_STRONG, infinitzoom.look.MARK))
+    v.col("needs-place", ui.Box { w: px(r.w), h: px(r.h), justify: .End, style: place }) { mut v =>
+        v.row("needs", ui.Box { w: .Hug, h: .Hug, style: chip }) { mut v =>
+            v.text_box("words", "Drop here: ${item.needs}", ui.Sizing.Hug, .Hug, words)
+        }
+    }
+}
+
+priv fn words_picture(a: infinitzoom.app.App, id: u64, grow: f64, mut v: ui.View<infinitzoom.app.Msg>) -> bool {
+    let picture = a.pictures.lookup(id) ?? infinitzoom.app.Picture {}
+    if picture.small.is_none() { return false }
+    let .Some(sheet) = a.sheets.get_view(id) else { return false }
+    v.image("words", ui.Size { w: (sheet.width * grow).to_f32(), h: (sheet.tall * grow).to_f32() }, picture.small)
+    true
+}
+
+priv fn placeholder(words: str, r: infinitzoom.camera.Area, mut v: ui.View<infinitzoom.app.Msg>) {
+    let size = std.num.clamp<f64>(r.w * 0.03, 6.0, 22.0)
+    let ink = v.style(infinitzoom.look.words(size.to_f32(), infinitzoom.look.FACE_BODY, infinitzoom.look.MUTED))
+    v.row("waiting", ui.Box { w: px(r.w), h: px(r.h), align: .Center, justify: .Center }) { mut v =>
+        if r.w > 90.0 { v.text("words", words, ink) }
+    }
+}
+
+priv fn draw_picture(a: infinitzoom.app.App, item: infinitzoom.board.Item, r: infinitzoom.camera.Area, mut v: ui.View<infinitzoom.app.Msg>) {
+    let picture = a.pictures.lookup(item.id) ?? infinitzoom.app.Picture {}
+    let live = if a.playing is .Some(p) { p.item == item.id && p.has_frame } else { false }
+    let running = if a.playing is .Some(p) { p.item == item.id && p.running } else { false }
+    let size = ui.Size { w: r.w.to_f32(), h: r.h.to_f32() }
+    let radius = (6.0 * std.num.min<f64>(a.camera.zoom, 1.5)).to_f32()
+    let back = v.style(ui.Style { bg: .Some(infinitzoom.look.color(infinitzoom.look.PANEL)), radius, clip_children: true })
+    let shape = v.style(ui.Style { radius })
+    v.stack("picture", ui.Box { w: px(r.w), h: px(r.h), style: back }) { mut v =>
+        let image = if live { a.video_image() } else { picture.best() }
+        if picture.missing {
+            placeholder("This file is missing from the board's media folder", r, mut v)
+        } else if !image.is_none() {
+            v.image_styled("image", size, image, shape)
+        }
+        let recorded = a.presenting && !(a.tape is .Idle)
+        if item.kind is .Video && !running && !recorded && r.w > 40.0 {
+            let side = std.num.clamp<f64>(r.w * 0.12, 16.0, 76.0)
+            let disc = v.style(ui.Style { bg: .Some(infinitzoom.look.color(infinitzoom.look.INK)), radius: (side / 2.0).to_f32() })
+            v.row("middle", ui.Box { w: px(r.w), h: px(r.h), align: .Center, justify: .Center }) { mut v =>
+                v.row("disc", ui.Box { w: px(side), h: px(side), align: .Center, justify: .Center, style: disc }) { mut v =>
+                    infinitzoom.look.icon(mut v, "play", "play.fill", (side * 0.6).to_f32(), (side * 0.4).to_f32(), 2u8, infinitzoom.look.PAPER_INK)
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_page(a: infinitzoom.app.App, item: infinitzoom.board.Item, r: infinitzoom.camera.Area, mut v: ui.View<infinitzoom.app.Msg>) {
+    let zoom = a.camera.zoom
+    let bar = infinitzoom.app.PAGE_BAR * zoom
+    let sheet = infinitzoom.camera.Area { x: r.x, y: r.y + bar, w: r.w, h: r.h - bar }
+    let picture = a.pictures.lookup(item.id) ?? infinitzoom.app.Picture {}
+    let frame = v.style(ui.Style { bg: .Some(infinitzoom.look.color(infinitzoom.look.PANEL)), radius: (10.0 * zoom).to_f32(), clip_children: true })
+    let strip = v.style(ui.Style { pad: ui.Insets.xy((16.0 * zoom).to_f32(), 0.0) })
+    let title = v.style(infinitzoom.look.words(whole_point(15.0 * zoom, a.zooming), infinitzoom.look.FACE_STRONG, infinitzoom.look.INK))
+    let site = v.style(infinitzoom.look.words(whole_point(14.0 * zoom, a.zooming), infinitzoom.look.FACE_BODY, infinitzoom.look.MUTED))
+    let live = a.live_page == .Some(item.id) && infinitzoom.host.draws_over_pages(infinitzoom.host.os())
+    v.col("page", ui.Box { w: px(r.w), h: px(r.h), style: frame }) { mut v =>
+        v.row("bar", ui.Box { h: px(bar), align: .Center, gap: (12.0 * zoom).to_f32(), style: strip }) { mut v =>
+            if zoom * 15.0 >= 4.0 {
+                let icon = if item.kind is .Document { "doc.text" } else { "globe" }
+                infinitzoom.look.icon(mut v, "icon", icon, (20.0 * zoom).to_f32(), (15.0 * zoom).to_f32(), 1u8, infinitzoom.look.MUTED)
+                v.text("title", item.heading(), title)
+                if item.kind is .Website { v.text("site", infinitzoom.link.site_name(item.body), site) }
+            }
+        }
+        if !picture.best().is_none() && !live {
+            v.image("photo", ui.Size { w: sheet.w.to_f32(), h: sheet.h.to_f32() }, picture.best())
+        } else if !live {
+            placeholder("Opening ${item.heading()}", sheet, mut v)
+        }
+    }
+}
+
+priv fn draw_written(a: infinitzoom.app.App, item: infinitzoom.board.Item, r: infinitzoom.camera.Area, mut v: ui.View<infinitzoom.app.Msg>) {
+    let picture = a.pictures.lookup(item.id) ?? infinitzoom.app.Picture {}
+    let radius = (infinitzoom.app.CARD_RADIUS * a.camera.zoom).to_f32()
+    let frame = v.style(ui.Style { bg: .Some(infinitzoom.look.color(infinitzoom.look.PANEL)), radius, clip_children: true })
+    let shape = v.style(ui.Style { radius })
+    v.stack("card", ui.Box { w: px(r.w), h: px(r.h), style: frame }) { mut v =>
+        if !picture.best().is_none() {
+            v.image_styled("photo", ui.Size { w: r.w.to_f32(), h: r.h.to_f32() }, picture.best(), shape)
+        } else {
+            placeholder("Drawing ${item.heading()}", r, mut v)
+        }
+    }
+}
+
+priv fn draw_selection(a: infinitzoom.app.App, view: infinitzoom.camera.Viewport, mut v: ui.View<infinitzoom.app.Msg>) {
+    if a.presenting { return }
+    let .Some(id) = a.selected else { return }
+    let .Some(item) = a.board.item(id) else { return }
+    let r = a.camera.to_screen(view, item.area)
+    let x = r.x - 5.0
+    let y = r.y - 5.0
+    let ring = v.style(ui.Style {
+        border: .Some(infinitzoom.look.color(infinitzoom.look.MARK))
+        border_w: 2.0
+        radius: (10.0 * std.num.min<f64>(a.camera.zoom, 1.5) + 4.0).to_f32()
+    })
+    v.row("ring-place", ui.Box { w: px(x + r.w + 10.0), h: px(y + r.h + 10.0), justify: .End, align: .End }) { mut v =>
+        v.rect("ring", ui.Box { w: px(r.w + 10.0), h: px(r.h + 10.0), style: ring })
+    }
+    if a.resize_handle() is .Some(h) {
+        let grip = v.style(ui.Style {
+            bg: .Some(infinitzoom.look.color(infinitzoom.look.ACCENT))
+            border: .Some(infinitzoom.look.color(infinitzoom.look.STAGE))
+            border_w: 2.0
+            radius: 7.0
+        })
+        v.row("grip-place", ui.Box { w: px(h.x + 17.0), h: px(h.y + 17.0), justify: .End, align: .End }) { mut v =>
+            v.rect("grip", ui.Box { w: px(14.0), h: px(14.0), style: grip })
+        }
+    }
+}

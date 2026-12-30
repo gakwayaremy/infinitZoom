@@ -1,0 +1,2041 @@
+namespace infinitzoom.app
+
+pub const PAGE_BAR: f64 = 40.0
+pub const NOTE_PAD: f64 = 28.0
+pub const BULLET_W: f64 = 24.0
+pub const HEAD_LINE: f64 = 38.0
+pub const BODY_LINE: f64 = 28.0
+pub const OUTLINE_W: f64 = 272.0
+pub const SECTION_BAND: f64 = 90.0
+priv const REVEAL_NS: f64 = 240_000_000.0
+priv const LOOK_NS: u64 = 2_500_000_000
+priv const CUT_LEAD: f64 = 0.05
+priv const DRAG_SLACK: f64 = 4.0
+priv const SMALL_SIDE: u64 = 640
+priv const LARGE_SIDE: u64 = 2800
+pub const STATUS_H: f64 = 34.0
+priv const CHROME_TOP: f64 = 84.0
+priv const CHROME_LEFT: f64 = 60.0
+priv const CHROME_RIGHT: f64 = 66.0
+priv const CHROME_FOOT: f64 = 80.0 + STATUS_H
+priv const LARGE_LIMIT: u64 = 10
+priv const SAVE_DELAY_NS: u64 = 600_000_000
+priv const NOTICE_NS: u64 = 5_000_000_000
+priv const PHOTO_WAIT_NS: u64 = 220_000_000
+pub const TEXT_PICTURE_SCALE: f64 = 1.5
+priv const ZOOM_REST_NS: u64 = 180_000_000
+priv const VIDEO_SLOT: u32 = 1
+priv const PAGE_LIVE_ZOOM: f64 = 0.35
+pub const CARD_RADIUS: f64 = 10.0
+priv const SOURCE_ROOM: f64 = 640.0
+priv const RENDER_DELAY_NS: u64 = 250_000_000
+priv const OPENING_NS: u64 = 12_000_000_000
+priv const OPEN_AT_ONCE: u64 = 4
+
+@derive(Copy, Eq, Show)
+pub enum Tool { Note, Section, Files, Website }
+
+@derive(Eq, Show)
+pub enum Panel { Closed, Boards, Address, Record, Agents }
+
+@derive(Copy, Eq, Show)
+pub enum Mark { Off, Laser, Pen, Spotlight }
+
+@derive(Copy, Eq, Show)
+pub enum Tape { Idle, Starting, Rolling, Paused }
+
+@derive(Eq, Show)
+pub enum Drag {
+    Idle
+    Pressed { id: Option<u64>, x: f64, y: f64, clicks: u32 }
+    Panning { x: f64, y: f64 }
+    Moving { ids: Vec<u64>, x: f64, y: f64 }
+    Sizing { id: u64, x: f64, y: f64 }
+}
+
+pub enum Msg {
+    Down { x: f64, y: f64, clicks: u32 }
+    Move { x: f64, y: f64 }
+    Up { x: f64, y: f64 }
+    LostPointer
+    Wheel { x: f64, y: f64, dx: f64, dy: f64, zooming: bool }
+    ResizeStart { x: f64, y: f64 }
+    Use(Tool)
+    FlyTo(u64)
+    Step(bool)
+    Overview
+    ZoomBy(f64)
+    Present
+    Escape
+    ToggleOutline
+    ToggleBoards
+    OpenBoard(str)
+    NewBoard
+    NameChanged(ui.FieldChange)
+    AddressChanged(ui.FieldChange)
+    AddAddress
+    DoneTyping
+    DeleteBoard(str)
+    TitleChanged(ui.FieldChange)
+    Edit
+    Activate
+    Delete
+    Duplicate
+    Tint(u8)
+    Reorder(bool)
+    Undo
+    Redo
+    Paste
+    PageAction(u64)
+    TogglePlay
+    ToggleMute
+    Seek(f64)
+    DismissNotice
+    Pick(Mark)
+    ClearInk
+    ToggleFace
+    NextFace
+    Face(infinitzoom.face.Order)
+    Create(infinitzoom.content.Choice)
+    CreateMenu
+    Run
+    LanguageMenu
+    ToggleScript
+    PresenterMenu
+    ToggleRecordPanel
+    ToggleMicrophone
+    ToggleWholeScreen
+    StartRecording
+    StopRecording
+    ShowRecording
+    PunchIn
+    ClipStart
+    ClipEnd
+    ClipWhole
+    GoalChanged(ui.FieldChange)
+    ToggleReveal
+    HaveIt
+    PauseRecording
+    Retake
+    ToggleCaptions
+    ToggleAgentPanel
+    ToggleAgents
+    CopySetup(bool)
+    AnswerAgent(bool)
+}
+
+@derive(Eq, Show)
+pub enum Wish {
+    Record { camera: Option<bool>, microphone: Option<bool>, whole_screen: Option<bool> }
+    Delete { board: str }
+}
+
+@derive(Eq, Show)
+pub struct Question { pub token: u64, pub who: str, pub text: str, pub wish: Wish, pub until_ns: u64 }
+
+@derive(Eq, Show)
+pub struct Recording {
+    pub path: str
+    pub seconds: f64
+    pub chapters: str = ""
+    pub captions: str = ""
+    pub transcript: str = ""
+    pub note: str = ""
+}
+
+@derive(Copy)
+pub struct Picture {
+    pub small: ui.ImageId = ui.ImageId.none()
+    pub large: ui.ImageId = ui.ImageId.none()
+    pub small_asked: bool = false
+    pub large_asked: bool = false
+    pub missing: bool = false
+}
+
+pub fn Picture.best(p: Picture) -> ui.ImageId { if p.large.is_none() { p.small } else { p.large } }
+
+@derive(Copy)
+priv struct Wanted { item: u64, large: bool }
+
+priv struct Import { file: str, name: str, kind: infinitzoom.board.Kind, area: infinitzoom.camera.Area, alone: bool, fills: Option<u64>, by: str }
+
+pub struct Row { pub text: str, pub head: bool, pub indent: bool = false, pub dot: bool = false }
+pub struct Sheet { pub source: str, pub width: f64, pub rows: Vec<Row>, pub tall: f64 = 0.0, pub ink: u32 = 0 }
+
+@derive(Copy)
+pub struct Journey { pub flight: infinitzoom.camera.Flight, pub started_ns: u64 }
+
+@derive(Copy)
+priv struct Departure { to: infinitzoom.camera.Camera, focus: Option<u64>, token: u64, until_ns: u64 }
+
+@derive(Copy)
+pub struct Playing {
+    pub item: u64
+    pub at: f64 = 0.0
+    pub length: f64 = 0.0
+    pub running: bool = false
+    pub muted: bool = false
+    pub has_frame: bool = false
+}
+
+pub struct App {
+    pub root: str
+    pub board_id: str = ""
+    pub board: infinitzoom.board.Board = infinitzoom.board.Board {}
+    pub boards: Vec<infinitzoom.library.Entry> = []
+    pub history: infinitzoom.board.History = infinitzoom.board.History.new()
+    pub camera: infinitzoom.camera.Camera = infinitzoom.camera.Camera {}
+    pub window_w: f64 = 1280.0
+    pub window_h: f64 = 800.0
+    pub now_ns: u64 = 0
+    pub journey: Option<Journey> = .None
+    pub focus: Option<u64> = .None
+    pub selected: Option<u64> = .None
+    pub editing: Option<u64> = .None
+    pub source: Option<u64> = .None
+    priv source_edge: f64 = 0.0
+    pub outcomes: Map<u64, infinitzoom.runner.Outcome> = Map.new<u64, infinitzoom.runner.Outcome>()
+    priv render_at: Option<(u64, u64)> = .None
+    priv unseen: Vec<u64> = []
+    priv opening: Vec<(u64, u64)> = []
+    pub live_page: Option<u64> = .None
+    pub page_room: infinitzoom.camera.Area = infinitzoom.camera.Area { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    pub playing: Option<Playing> = .None
+    pub drag: Drag = .Idle
+    pub panel: Panel = .Closed
+    pub outline: bool = true
+    pub presenting: bool = false
+    pub mark: Mark = .Off
+    pub face: infinitzoom.face.Shape = .Off
+    pub look: infinitzoom.face.Settings = infinitzoom.face.Settings {}
+    pub look_open: bool = false
+    priv look_save_at: Option<u64> = .None
+    pub tape: Tape = .Idle
+    pub script_open: bool = false
+    pub guide_open: bool = true
+    priv guide_shown: str = ""
+    pub microphone: bool = true
+    pub whole_screen: bool = false
+    pub last_recording: Option<str> = .None
+    pub punched: bool = false
+    pub captions_on: bool = true
+    pub moving_picture: ui.ImageId = ui.ImageId.none()
+    pub recorded: Option<Recording> = .None
+    pub tape_seconds: f64 = 0.0
+    pub question: Option<Question> = .None
+    pub agents_allowed: bool = true
+    pub activity: Vec<str> = []
+    pub goal_field: ui.TextField = ui.TextField {}
+    pub revealed_at_ns: u64 = 0
+    priv opened: Map<u64, u64> = Map.new<u64, u64>()
+    priv marks: Vec<infinitzoom.timeline.Mark> = []
+    priv resume_video: bool = false
+    priv spoken_token: u64 = 0
+    priv looks: Vec<(u64, u64)> = []
+    priv refit: bool = false
+    priv stale: Vec<ui.ImageId> = []
+    pub notice: Option<str> = .None
+    pub name_field: ui.TextField = ui.TextField {}
+    pub address_field: ui.TextField = ui.TextField {}
+    pub title_field: ui.TextField = ui.TextField {}
+    pub pictures: Map<u64, Picture> = Map.new<u64, Picture>()
+    pub sheets: Map<u64, Sheet> = Map.new<u64, Sheet>()
+    pub inbox: Vec<Msg> = []
+    pub changed: bool = true
+    pub fullscreen_wanted: bool = false
+    pub zooming: bool = false
+    priv zoomed_at_ns: u64 = 0
+    priv drawn_zoom: f64 = 1.0
+    priv notice_until: u64 = 0
+    priv edit_on_landing: bool = false
+    priv departure: Option<Departure> = .None
+    priv next_token: u64 = 1
+    priv wanted: Map<u64, Wanted> = Map.new<u64, Wanted>()
+    priv imports: Map<u64, Import> = Map.new<u64, Import>()
+    priv held_pixels: Vec<(u64, u64, u64)> = []
+    priv save_at: Option<u64> = .None
+    priv save_failed: bool = false
+}
+
+pub fn App.new(root: str) -> App { App { root: root.clone() } }
+
+pub fn App.beside(a: App) -> f64 {
+    if a.face is .Side && !(a.whole_screen && !(a.tape is .Idle)) { a.window_w * infinitzoom.face.SIDE_SHARE } else { 0.0 }
+}
+
+pub fn title_height() -> f64 { infinitzoom.host.title_height(infinitzoom.host.os()) }
+
+pub fn App.viewport(a: App) -> infinitzoom.camera.Viewport {
+    let beside = a.beside()
+    if a.presenting {
+        return infinitzoom.camera.Viewport { w: a.window_w, h: a.window_h, left: 28.0, top: 28.0, right: 28.0 + beside, bottom: 28.0 }
+    }
+    infinitzoom.camera.Viewport {
+        w: a.window_w
+        h: a.window_h
+        left: std.num.max<f64>(if a.outline { OUTLINE_W + 36.0 } else { 36.0 }, if a.source is .Some(_) && a.window_w - a.source_edge > SOURCE_ROOM { a.source_edge + 24.0 } else { 0.0 })
+        top: 84.0 + title_height()
+        right: 76.0 + beside
+        bottom: 100.0 + STATUS_H
+    }
+}
+
+pub fn App.active(a: App) -> bool {
+    let video = if a.playing is .Some(p) { p.running || !p.has_frame } else { false }
+    a.journey is .Some(_) || video || a.reveal_part() < 1.0
+}
+
+pub fn App.reveal_part(a: App) -> f64 {
+    if a.revealed_at_ns == 0 || a.now_ns < a.revealed_at_ns { return 1.0 }
+    std.num.min<f64>((a.now_ns - a.revealed_at_ns).to_f64() / REVEAL_NS, 1.0)
+}
+
+pub fn App.rows_shown(a: App, item: infinitzoom.board.Item, rows: Vec<Row>) -> u64 {
+    if !a.presenting || !item.reveal { return rows.len() }
+    let room = a.opened.lookup(item.id) ?? 0
+    let seen: u64 = 0
+    for i in 0..rows.len() {
+        if rows[i].dot { seen += 1 }
+        if seen > room { return i }
+    }
+    rows.len()
+}
+
+pub fn App.heading_to(a: App) -> Option<u64> { if a.departure is .Some(d) { d.focus } else { a.focus } }
+
+pub fn App.bullets_open(a: App, id: u64) -> Option<(u64, u64)> {
+    let .Some(item) = a.board.item(id) else { return .None }
+    let all = infinitzoom.lesson.bullets(item.body)
+    if !a.presenting || !item.reveal || !(item.kind is .Note) || all == 0 { return .None }
+    .Some((std.num.min<u64>(a.opened.lookup(id) ?? 0, all), all))
+}
+
+priv fn App.reveal_next(mut a: App) -> bool {
+    let .Some(id) = a.heading_to() else { return false }
+    let .Some(count) = a.bullets_open(id) else { return false }
+    if count.0 >= count.1 { return false }
+    a.opened.insert(id, count.0 + 1)
+    a.revealed_at_ns = a.now_ns
+    a.changed = true
+    true
+}
+
+pub fn App.wait_ms(a: App) -> u64 {
+    if a.active() || a.departure is .Some(_) { return 8 }
+    let native_busy = a.live_page is .Some(_) || !(a.mark is .Off) || !(a.face is .Off) || !(a.tape is .Idle) || a.wanted.len() > 0 || a.imports.len() > 0 || a.looks.len() > 0 || a.render_at is .Some(_) || a.unseen.len() > 0 || a.source is .Some(_) || a.any_running()
+    if native_busy { return 16 }
+    if a.zooming { return 40 }
+    if a.save_at is .Some(_) || a.notice is .Some(_) { return 120 }
+    250
+}
+
+pub fn page_area(item: infinitzoom.board.Item) -> infinitzoom.camera.Area {
+    let area = item.area
+    if item.kind.is_written() { return area }
+    infinitzoom.camera.Area { x: area.x, y: area.y + PAGE_BAR, w: area.w, h: area.h - PAGE_BAR }
+}
+
+pub fn App.media(a: App, file: str) -> str { infinitzoom.library.media_path(a.root, a.board_id, file) }
+
+priv fn App.photo_name(a: App, id: u64) -> str {
+    let written = if a.board.item(id) is .Some(item) { item.kind.is_written() } else { false }
+    if a.outcomes.contains(id) { "card-$id-ran.jpg" } else if written { "card-$id.jpg" } else { "page-$id.jpg" }
+}
+
+priv fn App.any_running(a: App) -> bool {
+    for id in a.outcomes.keys_view() { if a.is_running(id) { return true } }
+    false
+}
+
+pub fn App.is_running(a: App, id: u64) -> bool { if a.outcomes.lookup(id) is .Some(o) { o.running } else { false } }
+
+priv fn App.run_card(mut a: App, asked: u64) needs { infinitzoom.stage.Stage } {
+    let id = if asked == 0 { a.source ?? a.selected ?? a.focus ?? 0 } else { asked }
+    let .Some(item) = a.board.item(id) else { a.say("Select a code card, then press G to run it."); return }
+    if a.is_running(id) { infinitzoom.stage.Stage.run_stop(id); return }
+    if !infinitzoom.runner.can_run(item) {
+        a.say(if item.kind is .Code { "${infinitzoom.content.label_of(item.language)} has nothing to run." } else { "Only code cards can run." })
+        return
+    }
+    let .Some(recipe) = infinitzoom.runner.recipe(item.language, item.body) else { return }
+    let token = a.token()
+    a.outcomes.insert(id, infinitzoom.runner.Outcome { token })
+    infinitzoom.stage.Stage.run(id, token, std.bytes.of_str(recipe.file), std.bytes.of_str(recipe.script), std.bytes.of_str(item.body))
+    a.render_card(id)
+}
+
+priv fn App.ran(mut a: App, id: u64, token: u64, running: bool, code: i64, text: str) needs { infinitzoom.stage.Stage } {
+    let .Some(known) = a.outcomes.lookup(id) else { return }
+    if known.token != token { return }
+    let parts = infinitzoom.lesson.note_parts(text)
+    let next = if running {
+        infinitzoom.runner.Outcome { token, text: text.clone() }
+    } else {
+        infinitzoom.runner.Outcome { token, running, code, text: parts.1.clone(), seconds: std.num.parse_f64(parts.0) ?? 0.0 }
+    }
+    a.outcomes.insert(id, next)
+    a.render_card(id)
+}
+
+pub fn App.forget_outcome(mut a: App, id: u64) needs { infinitzoom.stage.Stage } {
+    if !a.outcomes.contains(id) { return }
+    infinitzoom.stage.Stage.run_stop(id)
+    let _ = a.outcomes.remove(id)
+}
+
+priv fn App.forget_outcomes(mut a: App) needs { infinitzoom.stage.Stage } {
+    let all = a.outcomes.keys_view().to_vec()
+    for id in all { a.forget_outcome(id) }
+}
+
+priv fn App.item_file(a: App, item: infinitzoom.board.Item) -> str {
+    if item.kind.is_page() { a.media(a.photo_name(item.id)) } else { a.media(item.body) }
+}
+
+priv fn App.token(mut a: App) -> u64 {
+    a.next_token += 1
+    a.next_token
+}
+
+pub fn App.say(mut a: App, text: str) {
+    a.notice = .Some(text.clone())
+    a.last_recording = .None
+    a.notice_until = a.now_ns + NOTICE_NS
+    a.changed = true
+}
+
+pub fn App.touch(mut a: App) {
+    a.changed = true
+    a.save_at = .Some(a.now_ns + SAVE_DELAY_NS)
+}
+
+priv fn App.checkpoint(mut a: App) { a.history.remember(a.board.clone(), "") }
+
+pub fn App.checkpoint_for(mut a: App, who: str) { a.history.remember(a.board.clone(), who) }
+
+priv fn number_of(id: str) -> u64 {
+    if !id.starts_with("board-") { return 0 }
+    std.num.parse_u64(id[6..id.len()].clone()) ?? 0
+}
+
+priv fn App.fresh_board_id(a: App) -> str needs { std.sys.Fs } {
+    let highest: u64 = 0
+    let listed = std.sys.Fs.list(a.root) ?? []
+    for entry in listed { highest = std.num.max<u64>(highest, number_of(entry.name)) }
+    let digits = "${highest + 1}"
+    while digits.len() < 4 { digits = "0$digits" }
+    "board-$digits"
+}
+
+priv fn App.agents_off_path(a: App) -> str { std.path.join(a.root, "agents-off") }
+
+pub fn App.start(mut a: App) needs { std.sys.Fs, infinitzoom.stage.Stage } {
+    std.sys.Fs.make_dir_all(a.root) ?? ()
+    a.agents_allowed = (std.sys.Fs.read_text(a.agents_off_path()) catch { _ => "" }).is_empty()
+    a.load_look()
+    a.boards = infinitzoom.library.entries(a.root)
+    let last = std.sys.Fs.read_text(std.path.join(a.root, "last-opened")) catch { _ => "" }
+    let known = false
+    for entry in a.boards { if entry.id == last { known = true } }
+    if known { a.open_board(last); return }
+    if !last.is_empty() { a.say("Your last board couldn't be read. Its files are still on disk.") }
+    if a.boards.len() > 0 {
+        let first = a.boards[a.boards.len() - 1].id.clone()
+        a.open_board(first)
+    } else {
+        a.new_board()
+    }
+}
+
+priv fn App.forget_view(mut a: App) needs { infinitzoom.stage.Stage } {
+    a.end_edit()
+    a.close_source()
+    a.forget_outcomes()
+    a.unseen = []
+    a.opening = []
+    a.mark = .Off
+    infinitzoom.stage.Stage.tool(0)
+    let _ = infinitzoom.stage.Stage.ink_clear()
+    if a.playing is .Some(p) { infinitzoom.stage.Stage.video_close(p.item) }
+    for item in a.board.items { if item.kind.is_page() { infinitzoom.stage.Stage.page_close(item.id) } }
+    a.playing = .None
+    a.live_page = .None
+    a.departure = .None
+    a.journey = .None
+    a.focus = .None
+    a.selected = .None
+    a.drag = .Idle
+    a.sheets = Map.new<u64, Sheet>()
+    a.wanted = Map.new<u64, Wanted>()
+    a.imports = Map.new<u64, Import>()
+    a.history = infinitzoom.board.History.new()
+}
+
+pub fn App.open_board(mut a: App, id: str) needs { std.sys.Fs, infinitzoom.stage.Stage } {
+    a.save_now()
+    a.notice = .None
+    let board = infinitzoom.library.load(a.root, id) catch {
+        _ => {
+            a.say("That board couldn't be opened.")
+            return
+        }
+    }
+    a.forget_view()
+    a.board = move board
+    a.board_id = id.clone()
+    a.enter_board()
+}
+
+priv fn App.fresh_name(a: App) -> str {
+    let number: u64 = 1
+    while true {
+        let name = if number == 1 { "Untitled board" } else { "Untitled board $number" }
+        let taken = false
+        for entry in a.boards { if entry.name == name { taken = true } }
+        if !taken { return name }
+        number += 1
+    }
+    "Untitled board"
+}
+
+pub fn App.delete_board(mut a: App, id: str) needs { std.sys.Fs, infinitzoom.stage.Stage } {
+    let name = ""
+    for entry in a.boards { if entry.id == id { name = entry.name.clone() } }
+    if id == a.board_id || infinitzoom.stage.Stage.trash(std.bytes.of_str(infinitzoom.library.folder(a.root, id))) == 0 {
+        a.say("Couldn't delete $name.")
+        return
+    }
+    a.boards = infinitzoom.library.entries(a.root)
+    a.say("Moved $name to ${infinitzoom.host.worded("the Trash")}.")
+}
+
+pub fn App.new_board(mut a: App) needs { std.sys.Fs, infinitzoom.stage.Stage } {
+    a.save_now()
+    let id = a.fresh_board_id()
+    a.forget_view()
+    a.board = infinitzoom.board.Board { name: a.fresh_name() }
+    a.board_id = move id
+    a.save_at = .Some(a.now_ns)
+    a.save_now()
+    a.enter_board()
+}
+
+priv fn App.enter_board(mut a: App) needs { std.sys.Fs } {
+    std.sys.write_text(std.path.join(a.root, "last-opened"), a.board_id) ?? ()
+    a.boards = infinitzoom.library.entries(a.root)
+    a.name_field.set(a.board.name)
+    a.goal_field.set(a.board.goal)
+    a.panel = .Closed
+    a.camera = if a.board.extent() is .Some(all) { infinitzoom.camera.framing(all, a.viewport()) } else { infinitzoom.camera.Camera {} }
+    a.changed = true
+}
+
+@derive(Eq, Show)
+pub enum Saving { Saved, Waiting, Failed }
+
+pub fn App.saving(a: App) -> Saving {
+    if a.save_failed { return .Failed }
+    if a.save_at is .Some(_) { .Waiting } else { .Saved }
+}
+
+pub fn App.save_now(mut a: App) needs { std.sys.Fs } {
+    if a.save_at is .None || a.board_id.is_empty() { return }
+    a.save_at = .None
+    a.changed = true
+    let ok = try { infinitzoom.library.save(a.root, a.board_id, a.board)?; true } catch { _ => false }
+    a.save_failed = !ok
+    if !ok {
+        a.say("Couldn't save this board. Check that your disk has free space. Trying again.")
+        a.save_at = .Some(a.now_ns + NOTICE_NS)
+    }
+}
+
+priv fn App.depart(mut a: App, to: infinitzoom.camera.Camera, focus: Option<u64>) needs { infinitzoom.stage.Stage } {
+    a.end_edit()
+    if a.live_page is .Some(page) {
+        if focus == .Some(page) && a.journey is .None {
+            a.launch(to, focus)
+            return
+        }
+        let token = a.photograph(page)
+        a.departure = .Some(Departure { to, focus, token, until_ns: a.now_ns + PHOTO_WAIT_NS })
+        return
+    }
+    a.launch(to, focus)
+}
+
+priv fn App.mark_time(mut a: App) needs { infinitzoom.stage.Stage } {
+    if !(a.tape is .Rolling) { return }
+    let .Some(id) = a.focus else { return }
+    let .Some(item) = a.board.item(id) else { return }
+    if a.marks.len() > 0 { if a.marks[a.marks.len() - 1].item == id { return } }
+    a.marks.push(infinitzoom.timeline.Mark { at: infinitzoom.stage.Stage.record_time(), item: id, title: item.heading() })
+}
+
+priv fn App.photograph(mut a: App, page: u64) -> u64 needs { infinitzoom.stage.Stage } {
+    let token = a.token()
+    a.wanted.insert(token, Wanted { item: page, large: true })
+    let path = a.media(a.photo_name(page))
+    infinitzoom.stage.Stage.page_photo(page, std.bytes.of_str(path), LARGE_SIDE, token)
+    token
+}
+
+priv fn App.launch(mut a: App, to: infinitzoom.camera.Camera, focus: Option<u64>) needs { infinitzoom.stage.Stage } {
+    a.departure = .None
+    if a.live_page is .Some(page) { infinitzoom.stage.Stage.page_hide(page) }
+    a.live_page = .None
+    if a.playing is .Some(p) {
+        if focus != .Some(p.item) {
+            infinitzoom.stage.Stage.video_play(p.item, 0)
+            a.playing = .Some(Playing { running: false, ..p })
+        }
+    }
+    a.focus = focus
+    a.selected = focus
+    a.punched = false
+    a.mark_time()
+    a.sync_script()
+    a.sync_title()
+    if focus is .Some(id) { a.wake_page(id) }
+    a.journey = .Some(Journey {
+        flight: infinitzoom.camera.Flight.plan(a.camera, to, a.viewport())
+        started_ns: a.now_ns
+    })
+    a.changed = true
+}
+
+pub fn App.sync_title(mut a: App) {
+    let text = ""
+    if a.selected is .Some(id) { if a.board.item(id) is .Some(item) { text = item.title } }
+    a.title_field.set(text)
+}
+
+priv fn App.wake_page(a: App, id: u64) needs { infinitzoom.stage.Stage } {
+    let .Some(item) = a.board.item(id) else { return }
+    if !item.kind.is_page() { return }
+    let page = page_area(item)
+    if item.kind.is_written() {
+        let place = if item.folder.is_empty() { "card-$id.html" } else { std.path.join(item.folder, "card-$id.html") }
+        infinitzoom.stage.Stage.card_open(id, std.bytes.of_str(a.media(place)), std.bytes.of_str(infinitzoom.content.page(item, a.outcomes.lookup(id))), page.w, page.h, if item.kind is .Code { 1 } else { 0 })
+        return
+    }
+    let address = if item.kind is .Document { a.media(item.body) } else { item.body.clone() }
+    infinitzoom.stage.Stage.page_open(id, std.bytes.of_str(address), page.w, page.h)
+}
+
+pub fn App.fly_to(mut a: App, id: u64) needs { infinitzoom.stage.Stage } {
+    let .Some(item) = a.board.item(id) else { return }
+    a.depart(infinitzoom.camera.framing(item.area, a.viewport()), .Some(id))
+}
+
+pub fn App.show_whole(mut a: App) needs { infinitzoom.stage.Stage } {
+    let free = a.focus is .None && a.editing is .None && a.drag is .Idle && !a.presenting
+    a.refit = free && a.journey is .Some(_)
+    if free && !a.refit { a.overview() }
+}
+
+pub fn App.overview(mut a: App) needs { infinitzoom.stage.Stage } {
+    let to = if a.board.extent() is .Some(all) { infinitzoom.camera.framing(all, a.viewport()) } else { infinitzoom.camera.Camera {} }
+    a.depart(to, .None)
+}
+
+priv fn App.land(mut a: App) needs { infinitzoom.stage.Stage } {
+    a.journey = .None
+    a.changed = true
+    let edit = a.edit_on_landing
+    a.edit_on_landing = false
+    let .Some(id) = a.focus else {
+        if a.refit { a.show_whole() }
+        return
+    }
+    let .Some(item) = a.board.item(id) else { return }
+    if item.kind.is_page() { a.go_live(id) }
+    if item.kind is .Video { a.start_video(id) }
+    if item.kind is .Note && edit { a.begin_edit(id) }
+    if item.kind.is_written() && edit { a.open_source(id) }
+}
+
+priv fn App.go_live(mut a: App, id: u64) needs { infinitzoom.stage.Stage } {
+    if a.camera.zoom < PAGE_LIVE_ZOOM { return }
+    a.wake_page(id)
+    a.live_page = .Some(id)
+    a.place_natives()
+}
+
+priv fn App.start_video(mut a: App, id: u64) needs { infinitzoom.stage.Stage } {
+    let same = if a.playing is .Some(p) { p.item == id } else { false }
+    if !same {
+        if a.playing is .Some(old) { infinitzoom.stage.Stage.video_close(old.item) }
+        let .Some(item) = a.board.item(id) else { return }
+        infinitzoom.stage.Stage.video_open(id, std.bytes.of_str(a.media(item.body)))
+        a.playing = .Some(Playing { item: id })
+    }
+    a.sync_clip(id, !same)
+    infinitzoom.stage.Stage.video_play(id, 1)
+    if a.playing is .Some(p) { a.playing = .Some(Playing { running: true, ..p }) }
+}
+
+priv fn App.sync_clip(a: App, id: u64, rewind: bool) needs { infinitzoom.stage.Stage } {
+    let .Some(item) = a.board.item(id) else { return }
+    infinitzoom.stage.Stage.video_range(id, item.starts, item.ends, if rewind { 1 } else { 0 })
+}
+
+priv fn App.set_clip(mut a: App, starts: Option<f64>, ends: Option<f64>) needs { infinitzoom.stage.Stage } {
+    let .Some(p) = a.playing else { return }
+    let .Some(i) = a.board.index_of(p.item) else { return }
+    a.checkpoint()
+    if starts is .Some(at) {
+        a.board.items[i].starts = at
+        if a.board.items[i].ends <= at { a.board.items[i].ends = 0.0 }
+    }
+    if ends is .Some(at) {
+        a.board.items[i].ends = at
+        if a.board.items[i].starts >= at { a.board.items[i].starts = 0.0 }
+    }
+    a.sync_clip(p.item, false)
+    a.touch()
+}
+
+pub fn App.sync_script(a: App) needs { infinitzoom.stage.Stage } {
+    if !a.script_open { return }
+    let id = a.focus ?? 0
+    let title = ""
+    let script = ""
+    if a.board.item(id) is .Some(item) {
+        title = item.heading()
+        script = item.script
+    }
+    infinitzoom.stage.Stage.script_show(id, std.bytes.of_str(title), std.bytes.of_str(script))
+}
+
+priv fn App.aim_ink(a: App) needs { infinitzoom.stage.Stage } {
+    let origin = a.camera.to_screen(a.viewport(), infinitzoom.camera.Area { x: 0.0, y: 0.0, w: 0.0, h: 0.0 })
+    infinitzoom.stage.Stage.ink_view(origin.x, origin.y, a.camera.zoom)
+}
+
+priv fn App.pick(mut a: App, mark: Mark) needs { infinitzoom.stage.Stage } {
+    a.end_edit()
+    a.mark = if a.mark == mark { Mark.Off } else { mark }
+    let code: u64 = match a.mark { .Off => 0, .Laser => 1, .Pen => 2, .Spotlight => 3 }
+    infinitzoom.stage.Stage.tool(code)
+    a.aim_ink()
+}
+
+pub fn App.show_face(mut a: App, face: infinitzoom.face.Shape) needs { infinitzoom.stage.Stage } {
+    let was_side = a.face is .Side
+    a.face = face
+    a.look = a.look.shown(face)
+    a.look_save_at = .Some(a.now_ns + SAVE_DELAY_NS)
+    infinitzoom.stage.Stage.camera(face.code())
+    if face is .Off { a.look_open = false; infinitzoom.stage.Stage.controls_hide() }
+    a.sync_look_panel()
+    if was_side != (face is .Side) { a.reframe() }
+}
+
+pub fn App.wake_face(mut a: App) needs { infinitzoom.stage.Stage } {
+    let home = a.look.home
+    a.show_face(home)
+}
+
+priv fn App.set_look(mut a: App, look: infinitzoom.face.Settings) needs { infinitzoom.stage.Stage } {
+    a.look = look
+    a.look_save_at = .Some(a.now_ns + SAVE_DELAY_NS)
+    infinitzoom.stage.Stage.camera_look(look.numbers())
+    a.sync_look_panel()
+}
+
+priv fn App.sync_look_panel(a: App) needs { infinitzoom.stage.Stage } {
+    if a.look_open { infinitzoom.stage.Stage.controls_show(std.bytes.of_str(infinitzoom.face.panel(a.look, a.face))) }
+}
+
+priv fn App.toggle_look_panel(mut a: App) needs { infinitzoom.stage.Stage } {
+    a.look_open = !a.look_open
+    if !a.look_open { infinitzoom.stage.Stage.controls_hide(); return }
+    if a.face is .Off { a.wake_face() } else { a.sync_look_panel() }
+}
+
+priv fn App.direct_face(mut a: App, order: infinitzoom.face.Order) needs { infinitzoom.stage.Stage } {
+    match order {
+        .Show(shape) => a.show_face(a.look.asked(a.face, shape))
+        .Panel => a.toggle_look_panel()
+        .Style(index) => a.set_look(a.look.styled(index))
+        .NextStyle => if !(a.face is .Off) {
+            a.set_look(a.look.next_style())
+            a.tell("Camera look: ${a.look.style_name()}")
+        }
+        .Tune { control, value } => a.set_look(a.look.tuned(control, value))
+        .Grow(bigger) => if a.face.floats() { a.set_look(a.look.grown(bigger)) }
+        .Mirror => a.set_look(a.look.flipped())
+        .Blur => if !(a.face is .Off) && infinitzoom.host.finds_people(infinitzoom.host.os()) { a.set_look(a.look.blur_switched()) }
+        .Reset => a.set_look(a.look.fresh())
+    }
+}
+
+priv fn App.look_path(a: App) -> str { std.path.join(a.root, "camera.json") }
+
+priv fn App.load_look(mut a: App) needs { std.sys.Fs, infinitzoom.stage.Stage } {
+    let text = std.sys.Fs.read_text(a.look_path()) catch { _ => "" }
+    a.look = (std.json.decode<infinitzoom.face.Settings>(text) ?? infinitzoom.face.Settings {}).settled()
+    infinitzoom.stage.Stage.camera_look(a.look.numbers())
+}
+
+pub fn App.save_look(mut a: App) needs { std.sys.Fs } {
+    if a.look_save_at is .None { return }
+    a.look_save_at = .None
+    std.sys.write_text(a.look_path(), std.json.encode(a.look)) ?? ()
+}
+
+pub fn App.start_recording(mut a: App) needs { infinitzoom.stage.Stage } {
+    if !(a.tape is .Idle) { return }
+    a.panel = .Closed
+    a.tape = .Starting
+    a.marks = []
+    a.tape_seconds = 0.0
+    a.resume_video = false
+    if a.playing is .Some(p) {
+        infinitzoom.stage.Stage.video_close(p.item)
+        a.playing = .None
+        if a.focus == .Some(p.item) { a.focus = .None }
+    }
+    if !a.whole_screen { a.set_presenting(true) }
+    let path = infinitzoom.stage.recording_path(a.board.name)
+    infinitzoom.stage.Stage.record_start(std.bytes.of_str(path), if a.whole_screen { 1 } else { 0 }, if a.microphone { 1 } else { 0 })
+}
+
+priv fn App.hold_video(mut a: App) needs { infinitzoom.stage.Stage } {
+    let .Some(p) = a.playing else { return }
+    if !p.running { return }
+    a.resume_video = true
+    infinitzoom.stage.Stage.video_play(p.item, 0)
+    a.playing = .Some(Playing { running: false, ..p })
+}
+
+pub fn App.pause_recording(mut a: App) needs { infinitzoom.stage.Stage } {
+    match a.tape {
+        .Rolling => infinitzoom.stage.Stage.record_pause()
+        .Paused => infinitzoom.stage.Stage.record_resume()
+        _ => ()
+    }
+}
+
+pub fn App.retake(mut a: App) needs { infinitzoom.stage.Stage } {
+    if !(a.tape is .Rolling | .Paused) { return }
+    let at = infinitzoom.timeline.arrival(a.marks)
+    infinitzoom.timeline.cut(mut a.marks, at)
+    if a.marks.len() > 0 {
+        let id = a.marks[a.marks.len() - 1].item
+        a.opened.insert(id, 0)
+        if a.focus != .Some(id) { a.fly_to(id) }
+        a.rewind_video(id)
+    }
+    infinitzoom.stage.Stage.record_cut(std.num.max<f64>(at - CUT_LEAD, 0.0))
+}
+
+priv fn App.rewind_video(mut a: App, id: u64) needs { infinitzoom.stage.Stage } {
+    let .Some(p) = a.playing else { return }
+    let .Some(item) = a.board.item(id) else { return }
+    if p.item != id { return }
+    infinitzoom.stage.Stage.video_play(id, 0)
+    infinitzoom.stage.Stage.video_seek(id, item.starts)
+    a.playing = .Some(Playing { running: false, ..p })
+    a.resume_video = true
+}
+
+priv fn App.reel_rolls(mut a: App) needs { infinitzoom.stage.Stage } {
+    a.tape = .Rolling
+    a.changed = true
+    a.mark_time()
+    if !a.resume_video { return }
+    a.resume_video = false
+    if a.playing is .Some(p) {
+        infinitzoom.stage.Stage.video_play(p.item, 1)
+        a.playing = .Some(Playing { running: true, ..p })
+    }
+}
+
+priv fn App.reel_saved(mut a: App, path: str) needs { std.sys.Fs, infinitzoom.stage.Stage } {
+    let made = Recording { path: path.clone(), seconds: a.tape_seconds, chapters: infinitzoom.timeline.chapters(a.marks, a.tape_seconds) }
+    let stem = infinitzoom.link.without_extension(path)
+    if made.chapters.contains("\n") { std.sys.write_text("$stem chapters.txt", made.chapters) ?? () }
+    if a.microphone && a.captions_on && infinitzoom.host.hears_speech(infinitzoom.host.os()) {
+        a.spoken_token = a.token()
+        made.note = "Captions are being written."
+        infinitzoom.stage.Stage.captions(std.bytes.of_str(path), a.spoken_token)
+    }
+    a.recorded = .Some(move made)
+    a.recording_over()
+    a.say("Saved ${infinitzoom.link.file_name(path)}. Click to show it in ${infinitzoom.host.worded("Finder")}.")
+    a.last_recording = .Some(path.clone())
+    a.notice_until = a.now_ns + NOTICE_NS * 3
+}
+
+priv fn App.captions_ready(mut a: App, token: u64, text: str) needs { std.sys.Fs } {
+    if token != a.spoken_token { return }
+    let .Some(made) = a.recorded.clone() else { return }
+    let words = infinitzoom.timeline.read_words(text)
+    let file = "${infinitzoom.link.without_extension(made.path)}.srt"
+    let ok = try { std.sys.write_text(file, infinitzoom.timeline.srt(infinitzoom.timeline.cues(words)))?; true } catch { _ => false }
+    let transcript = infinitzoom.timeline.spoken(words)
+    a.recorded = .Some(Recording { captions: if ok { file } else { "" }, transcript, note: "", ..made })
+    a.tell(if ok { "Captions are saved next to your video." } else { "Couldn't save the captions next to your video." })
+}
+
+priv fn App.captions_failed(mut a: App, token: u64, why: str) {
+    if token != a.spoken_token { return }
+    if a.recorded.clone() is .Some(made) { a.recorded = .Some(Recording { note: why.clone(), ..made }) }
+    a.tell(why)
+}
+
+pub fn App.tell(mut a: App, text: str) { if !a.presenting && a.tape is .Idle { a.say(text) } }
+
+priv fn App.recording_over(mut a: App) needs { infinitzoom.stage.Stage } {
+    a.tape = .Idle
+    a.pick(.Off)
+    a.set_presenting(false)
+    a.changed = true
+}
+
+priv fn App.punch_in(mut a: App) needs { infinitzoom.stage.Stage } {
+    if a.journey is .Some(_) && !a.punched { return }
+    let view = a.viewport()
+    if a.punched {
+        if a.focus is .Some(id) { a.fly_to(id) } else { a.overview() }
+        return
+    }
+    let x: f64 = 0.0
+    let y: f64 = 0.0
+    infinitzoom.stage.Stage.pointer(mut x, mut y)
+    let closer = a.camera.zoomed_at(view, x, y, 2.0)
+    let focus = a.focus
+    a.depart(closer, focus)
+    a.punched = true
+}
+
+pub fn App.free_room(a: App, item: infinitzoom.board.Item) -> infinitzoom.camera.Area {
+    let covered = !(a.panel is .Closed) || a.question is .Some(_) || a.face is .Full
+    if covered { return infinitzoom.camera.Area { x: 0.0, y: 0.0, w: 0.0, h: 0.0 } }
+    let notice: f64 = if a.notice is .Some(_) { CHROME_TOP } else { 0.0 }
+    if a.presenting { return infinitzoom.camera.Area { x: 0.0, y: notice, w: a.window_w, h: a.window_h - notice } }
+    let left: f64 = if a.outline { OUTLINE_W + 24.0 } else { CHROME_LEFT }
+    let bar = std.num.max<f64>(a.camera.to_screen(a.viewport(), item.area).y - 62.0, 12.0) + 50.0
+    let top = std.num.max<f64>(notice, if a.selected == .Some(item.id) && a.tape is .Idle { bar } else { 0.0 })
+    infinitzoom.camera.Area { x: left, y: top, w: std.num.max<f64>(a.window_w - left - CHROME_RIGHT, 0.0), h: std.num.max<f64>(a.window_h - top - CHROME_FOOT, 0.0) }
+}
+
+pub fn App.clip_page(mut a: App) needs { infinitzoom.stage.Stage, infinitzoom.stage.Frames } {
+    let .Some(id) = a.live_page else { return }
+    let .Some(item) = a.board.item(id) else { return }
+    let room = a.free_room(item)
+    if room == a.page_room { return }
+    if room.w <= 0.0 || room.h <= 0.0 { let _ = a.photograph(id) }
+    a.page_room = room
+    infinitzoom.stage.Frames.page_clip(room.x, room.y, room.w, room.h)
+}
+
+pub fn App.place_natives(mut a: App) needs { infinitzoom.stage.Stage } {
+    let view = a.viewport()
+    if a.live_page is .Some(id) {
+        if a.board.item(id) is .Some(item) {
+            let r = a.camera.to_screen(view, page_area(item))
+            infinitzoom.stage.Stage.page_show(id, r.x, r.y, r.w, r.h, a.camera.zoom, if item.kind.is_written() { CARD_RADIUS * a.camera.zoom } else { 0.0 })
+        }
+    }
+    if a.editing is .Some(id) {
+        if a.board.item(id) is .Some(item) {
+            let r = a.camera.to_screen(view, item.area)
+            let pad = NOTE_PAD * a.camera.zoom
+            infinitzoom.stage.Stage.note_place(r.x + pad, r.y + pad, r.w - pad * 2.0, r.h - pad * 2.0, a.camera.zoom)
+        }
+    }
+}
+
+priv fn App.begin_edit(mut a: App, id: u64) needs { infinitzoom.stage.Stage } {
+    let .Some(item) = a.board.item(id) else { return }
+    if !item.body.is_empty() { a.checkpoint() }
+    a.editing = .Some(id)
+    a.selected = .Some(id)
+    let paper = infinitzoom.look.PAPERS[item.tint.to_u64() % infinitzoom.look.PAPERS.len].to_u64()
+    infinitzoom.stage.Stage.note_open(id, std.bytes.of_str(item.body), infinitzoom.look.PAPER_INK.to_u64(), paper)
+    a.place_natives()
+    a.changed = true
+}
+
+priv fn App.end_edit(mut a: App) needs { infinitzoom.stage.Stage } {
+    if a.editing is .None { return }
+    a.editing = .None
+    infinitzoom.stage.Stage.note_close()
+    a.touch()
+}
+
+priv fn App.open_source(mut a: App, id: u64) needs { infinitzoom.stage.Stage } {
+    if a.source == .Some(id) || a.board.index_of(id) is .None { return }
+    a.checkpoint()
+    a.source = .Some(id)
+    a.selected = .Some(id)
+    a.sync_source()
+    if a.source_edge > 0.0 { a.fly_to(id) }
+    a.changed = true
+}
+
+priv fn App.sync_source(mut a: App) needs { infinitzoom.stage.Stage } {
+    let .Some(id) = a.source else { return }
+    let .Some(item) = a.board.item(id) else { return }
+    a.source_edge = infinitzoom.stage.Stage.source_show(id, std.bytes.of_str("Edit ${item.heading()}"), std.bytes.of_str(item.body)).to_f64()
+}
+
+priv fn App.finish_source(mut a: App) needs { infinitzoom.stage.Stage } {
+    let .Some(id) = a.source else { return }
+    a.close_source()
+    if a.source_edge > 0.0 && a.focus == .Some(id) { a.fly_to(id) }
+}
+
+priv fn App.close_source(mut a: App) needs { infinitzoom.stage.Stage } {
+    if a.source is .None { return }
+    a.source = .None
+    infinitzoom.stage.Stage.source_hide()
+    a.changed = true
+}
+
+priv fn App.source_typed(mut a: App, id: u64, text: str) needs { infinitzoom.stage.Stage } {
+    let .Some(i) = a.board.index_of(id) else { return }
+    if a.source != .Some(id) { return }
+    a.history.by_hand(a.board)
+    if a.board.items[i].kind is .Code {
+        let known = infinitzoom.content.language_after(a.board.items[i].language, a.board.items[i].body, text)
+        a.board.items[i].language = known
+    }
+    a.board.items[i].body = text.clone()
+    a.forget_outcome(id)
+    a.render_soon(id)
+    a.touch()
+}
+
+priv fn App.render_soon(mut a: App, id: u64) { a.render_at = .Some((id, a.now_ns + RENDER_DELAY_NS)) }
+
+pub fn App.render_card(mut a: App, id: u64) needs { infinitzoom.stage.Stage } {
+    let .Some(item) = a.board.item(id) else { return }
+    if !item.kind.is_written() { return }
+    a.wake_page(id)
+    a.changed = true
+}
+
+priv fn App.open_unseen(mut a: App) needs { infinitzoom.stage.Stage } {
+    if a.unseen.is_empty() { return }
+    let still: Vec<(u64, u64)> = []
+    for one in a.opening {
+        let done = if a.pictures.lookup(one.0) is .Some(p) { !p.best().is_none() } else { false }
+        if !done && a.now_ns < one.1 { still.push(one) }
+    }
+    a.opening = still
+    while a.opening.len() < OPEN_AT_ONCE && !a.unseen.is_empty() {
+        let id = a.unseen[0]
+        let _ = a.unseen.try_remove(0)
+        a.wake_page(id)
+        a.opening.push((id, a.now_ns + OPENING_NS))
+    }
+}
+
+pub fn App.add_written(mut a: App, made: infinitzoom.content.Written, folder: str, x: f64, y: f64) -> u64 needs { infinitzoom.stage.Stage } {
+    a.end_edit()
+    a.checkpoint()
+    let room = infinitzoom.content.room(made.kind)
+    let id = a.board.add(made.kind, a.spot(room.0, room.1, x, y), made.title, made.body)
+    a.dress_written(id, made, folder)
+    a.touch()
+    id
+}
+
+pub fn App.dress_written(mut a: App, id: u64, made: infinitzoom.content.Written, folder: str) {
+    let .Some(i) = a.board.index_of(id) else { return }
+    a.board.items[i].language = made.language.clone()
+    a.board.items[i].folder = folder.clone()
+}
+
+priv fn App.create(mut a: App, choice: infinitzoom.content.Choice) needs { infinitzoom.stage.Stage } {
+    if a.presenting { return }
+    let made = match choice {
+        .Speak(index) => { a.speak(index); return }
+        .Write(kind) => infinitzoom.content.starter(kind)
+        .Table => infinitzoom.content.Written { kind: .Markdown, body: infinitzoom.content.STARTER_TABLE }
+    }
+    let id = a.add_written(made, "", -1.0, -1.0)
+    a.edit_on_landing = true
+    a.fly_to(id)
+}
+
+priv fn App.speak(mut a: App, index: u64) needs { infinitzoom.stage.Stage } {
+    let .Some(id) = a.selected else { return }
+    let .Some(i) = a.board.index_of(id) else { return }
+    if !(a.board.items[i].kind is .Code) { return }
+    a.checkpoint()
+    let language = infinitzoom.content.languages()[index].id.clone()
+    a.board.items[i].language = language.clone()
+    if infinitzoom.runner.is_starter(a.board.items[i].body) {
+        if infinitzoom.runner.starter(language) is .Some(example) { a.board.items[i].body = example.clone() }
+        a.sync_source()
+    }
+    a.forget_outcome(id)
+    a.render_card(id)
+    a.touch()
+}
+
+pub fn read_written(path: str) -> Option<infinitzoom.content.Written> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(path) catch { _ => return .None }
+    if text.len() > infinitzoom.content.LARGEST_SOURCE { return .None }
+    infinitzoom.content.from_file(path, text)
+}
+
+pub fn App.gather_beside(mut a: App, path: str, kind: infinitzoom.board.Kind) -> str needs { std.sys.Fs, infinitzoom.stage.Stage } {
+    if !(kind is .Html) { return "" }
+    let folder = "files-${a.board.next_id}"
+    while (std.sys.Fs.exists(a.media(folder)) catch { _ => false }) { folder = "${folder}x" }
+    if infinitzoom.stage.Stage.gather(std.bytes.of_str(path), std.bytes.of_str(a.media(folder))) == 0 { "" } else { folder }
+}
+
+priv fn App.camera_moved(mut a: App) needs { infinitzoom.stage.Stage } {
+    a.changed = true
+    if a.live_page is .Some(id) && a.camera.zoom < PAGE_LIVE_ZOOM {
+        let _ = a.photograph(id)
+        infinitzoom.stage.Stage.page_hide(id)
+        a.live_page = .None
+    }
+    a.place_natives()
+}
+
+priv fn App.steer(mut a: App, to: infinitzoom.camera.Camera) needs { infinitzoom.stage.Stage } {
+    if a.departure is .Some(_) { return }
+    if a.journey is .Some(_) { a.journey = .None; a.focus = .None; a.edit_on_landing = false }
+    a.camera = to
+    a.camera_moved()
+}
+
+pub fn App.resized(mut a: App, w: f64, h: f64) needs { infinitzoom.stage.Stage } {
+    if w == a.window_w && h == a.window_h { return }
+    a.window_w = w
+    a.window_h = h
+    if a.focus is .Some(id) {
+        if a.board.item(id) is .Some(item) {
+            if a.journey is .Some(_) { a.land() }
+            a.camera = infinitzoom.camera.framing(item.area, a.viewport())
+        }
+    }
+    a.camera_moved()
+}
+
+priv fn App.reframe(mut a: App) needs { infinitzoom.stage.Stage } {
+    if a.focus is .Some(id) { a.fly_to(id) }
+}
+
+pub fn App.tick(mut a: App, now_ns: u64) needs { std.sys.Fs, infinitzoom.stage.Stage } {
+    a.now_ns = now_ns
+    a.aim_ink()
+    if a.revealed_at_ns > 0 {
+        a.changed = true
+        if a.reveal_part() >= 1.0 { a.revealed_at_ns = 0 }
+    }
+    if a.departure is .Some(d) { if now_ns >= d.until_ns { a.launch(d.to, d.focus) } }
+    if a.journey is .Some(j) {
+        let elapsed = (now_ns - std.num.min<u64>(j.started_ns, now_ns)).to_f64() / 1_000_000_000.0
+        a.camera = j.flight.at(elapsed)
+        a.changed = true
+        if j.flight.done(elapsed) { a.land() }
+    }
+    if a.camera.zoom != a.drawn_zoom {
+        a.drawn_zoom = a.camera.zoom
+        a.zoomed_at_ns = now_ns
+        a.zooming = true
+    } else if a.zooming && a.journey is .None && now_ns > a.zoomed_at_ns + ZOOM_REST_NS {
+        a.zooming = false
+        a.changed = true
+    }
+    if !(a.tape is .Idle) {
+        let taped = infinitzoom.stage.Stage.record_time()
+        if taped > 0.0 { a.tape_seconds = taped }
+    }
+    if a.render_at is .Some(due) { if now_ns >= due.1 { a.render_at = .None; a.render_card(due.0); a.sync_source() } }
+    a.open_unseen()
+    if a.question is .Some(q) { if now_ns > q.until_ns { a.answer_agent(false) } }
+    a.take_looks()
+    if a.save_at is .Some(due) { if now_ns >= due { a.save_now() } }
+    if a.look_save_at is .Some(due) { if now_ns >= due { a.save_look() } }
+    if a.notice is .Some(_) && now_ns >= a.notice_until {
+        a.notice = .None
+        a.last_recording = .None
+        a.changed = true
+    }
+}
+
+pub fn App.want_look(mut a: App, token: u64) { a.looks.push((token, a.now_ns + LOOK_NS)) }
+
+priv fn App.take_looks(mut a: App) needs { infinitzoom.stage.Stage } {
+    if a.looks.is_empty() || a.journey is .Some(_) || a.departure is .Some(_) { return }
+    let waiting = a.wanted.len() > 0 || a.zooming || a.held_pixels.len() > 0
+    if waiting && a.now_ns < a.looks[0].1 { return }
+    let ready = std.mem.take(mut a.looks)
+    for one in ready { infinitzoom.stage.Stage.snapshot(one.0) }
+}
+
+pub fn App.answer_agent(mut a: App, yes: bool) needs { std.sys.Fs, infinitzoom.stage.Stage } {
+    let .Some(q) = a.question.clone() else { return }
+    a.question = .None
+    a.changed = true
+    infinitzoom.agent.decided(mut a, q, yes)
+}
+
+priv fn App.show_frame(mut a: App, mut sh: ui.Window, item: u64, frame: u64) -> bool needs { ui.WindowHost, ui.MacUnsafeHost, infinitzoom.stage.Frames } {
+    if std.os.target() is .MacOs {
+        let .Some(slot) = ui.ExternalSlot.new(VIDEO_SLOT) else { return false }
+        return sh.bind_external(slot, .PixelBuffer, frame, true)
+    }
+    let .Some(shot) = infinitzoom.stage.frame(item) else { return false }
+    a.moving_picture = sh.replace_image(a.moving_picture, shot.pixels.view_of(), shot.w, shot.h)
+    !a.moving_picture.is_none()
+}
+
+pub fn App.show_video(mut a: App, mut sh: ui.Window) needs { ui.WindowHost, ui.MacUnsafeHost, infinitzoom.stage.Stage, infinitzoom.stage.Frames } {
+    let .Some(p) = a.playing else { return }
+    let frame = infinitzoom.stage.Stage.video_frame(p.item)
+    let at: f64 = 0.0
+    let length: f64 = 0.0
+    let state = infinitzoom.stage.Stage.video_clock(p.item, mut at, mut length)
+    let shown = p.has_frame
+    if frame != 0 { shown = a.show_frame(mut sh, p.item, frame) || shown }
+    let running = state == 2
+    if frame != 0 || running != p.running || at != p.at || shown != p.has_frame { a.changed = true }
+    a.playing = .Some(Playing { item: p.item, at, length, running, muted: p.muted, has_frame: shown })
+}
+
+pub fn App.video_image(a: App) -> ui.ImageId {
+    if !(std.os.target() is .MacOs) { return a.moving_picture }
+    if ui.ExternalSlot.new(VIDEO_SLOT) is .Some(slot) { ui.ImageId.external(slot) } else { ui.ImageId.none() }
+}
+
+priv fn App.spot(a: App, w: f64, h: f64, x: f64, y: f64) -> infinitzoom.camera.Area {
+    let view = a.viewport()
+    let cx = if x >= 0.0 { a.camera.world_x(view, x) } else { a.camera.x }
+    let cy = if y >= 0.0 { a.camera.world_y(view, y) } else { a.camera.y }
+    a.board.free_spot(infinitzoom.camera.Area { x: cx - w / 2.0, y: cy - h / 2.0, w, h })
+}
+
+pub fn App.add_note(mut a: App, text: str, x: f64, y: f64) needs { infinitzoom.stage.Stage } {
+    a.end_edit()
+    a.checkpoint()
+    let id = a.board.add(.Note, a.spot(440.0, 300.0, x, y), "", text)
+    a.touch()
+    a.measure_note(id)
+    a.edit_on_landing = text.is_empty()
+    a.fly_to(id)
+}
+
+priv fn App.add_section(mut a: App) needs { infinitzoom.stage.Stage } {
+    a.checkpoint()
+    let view = a.viewport()
+    let w = (view.w - view.left - view.right) / a.camera.zoom
+    let h = (view.h - view.top - view.bottom) / a.camera.zoom
+    let seen = infinitzoom.camera.Area { x: a.camera.world_x(view, view.left), y: a.camera.world_y(view, view.top), w, h }
+    let id = a.board.add(.Section, a.board.section_around(seen), "New section", "")
+    a.touch()
+    a.fly_to(id)
+}
+
+pub fn App.add_page(mut a: App, url: str, x: f64, y: f64) needs { infinitzoom.stage.Stage } {
+    a.checkpoint()
+    let id = a.board.add(.Website, a.spot(1280.0, 800.0 + PAGE_BAR, x, y), infinitzoom.link.site_name(url), url)
+    a.touch()
+    a.fly_to(id)
+}
+
+priv fn App.add_files(mut a: App, paths: Vec<str>, x: f64, y: f64) needs { std.sys.Fs, infinitzoom.stage.Stage } {
+    let refused: u64 = 0
+    let left = x
+    let goal = if paths.len() == 1 { a.planned_at(x, y) } else { Option<u64>.None }
+    for path in paths {
+        let .Some(kind) = infinitzoom.link.kind_of_file(path) else { refused += 1; continue }
+        if kind.is_written() {
+            if read_written(path) is .Some(made) {
+                let room = infinitzoom.content.room(made.kind)
+                a.bring_written(path, made, left, y, paths.len() == 1, goal)
+                if left >= 0.0 { left += (room.0 + 80.0) * a.camera.zoom }
+                continue
+            }
+            if !(kind is .Html) { refused += 1; continue }
+            kind = .Document
+        }
+        let w: f64 = 1280.0
+        let h: f64 = 800.0 + PAGE_BAR
+        if kind.keeps_shape() {
+            let video: u64 = if kind is .Video { 1 } else { 0 }
+            if infinitzoom.stage.Stage.media_size(std.bytes.of_str(path), video, mut w, mut h) == 0 { refused += 1; continue }
+            let scale = 900.0 / std.num.max<f64>(w, h)
+            w = w * scale
+            h = h * scale
+        }
+        let area = a.spot(w, h, left, y)
+        if left >= 0.0 { left += (w + 80.0) * a.camera.zoom }
+        a.bring_in(path, kind, area, paths.len() == 1, goal, "")
+    }
+    if refused > 0 { a.say("Skipped $refused file${if refused == 1 { "" } else { "s" }}. Images, MP4 or MOV videos, PDFs, HTML, code, Markdown and CSV files work here.") }
+}
+
+priv fn App.bring_written(mut a: App, path: str, made: infinitzoom.content.Written, x: f64, y: f64, alone: bool, goal: Option<u64>) needs { std.sys.Fs, infinitzoom.stage.Stage } {
+    let folder = a.gather_beside(path, made.kind)
+    if goal is .Some(id) {
+        a.checkpoint()
+        a.fill_card(id, made.kind, made.body, made.title, infinitzoom.camera.Area { x: 0.0, y: 0.0, w: 0.0, h: 0.0 })
+        a.dress_written(id, made, folder)
+        a.fly_to(id)
+        return
+    }
+    let id = a.add_written(made, folder, x, y)
+    if alone { a.fly_to(id) } else { a.overview() }
+}
+
+pub fn App.bring_in(mut a: App, path: str, kind: infinitzoom.board.Kind, area: infinitzoom.camera.Area, alone: bool, fills: Option<u64>, by: str) needs { infinitzoom.stage.Stage } {
+    let token = a.token()
+    let name = infinitzoom.link.file_name(path)
+    let file = "$token-$name"
+    while a.board_uses(file) { file = "x$file" }
+    infinitzoom.stage.Stage.store(std.bytes.of_str(path), std.bytes.of_str(a.media(file)), token)
+    a.imports.insert(token, Import { file, name: infinitzoom.link.without_extension(name), kind, area, alone, fills, by: by.clone() })
+}
+
+priv fn App.planned_at(a: App, x: f64, y: f64) -> Option<u64> {
+    let view = a.viewport()
+    let under = if x >= 0.0 { a.board.hit(a.camera.world_x(view, x), a.camera.world_y(view, y)) } else { a.selected }
+    let .Some(id) = under else { return .None }
+    let .Some(item) = a.board.item(id) else { return .None }
+    if item.needs.is_empty() { .None } else { .Some(id) }
+}
+
+pub fn App.fill_card(mut a: App, id: u64, kind: infinitzoom.board.Kind, body: str, name: str, area: infinitzoom.camera.Area) needs { infinitzoom.stage.Stage } {
+    let .Some(i) = a.board.index_of(id) else { return }
+    a.forget_item(id)
+    a.drop_picture(id)
+    let old = a.board.items[i].clone()
+    if old.kind is .Note {
+        let parts = infinitzoom.lesson.note_parts(old.body)
+        old.title = parts.0
+        if old.script.is_empty() { old.script = parts.1.trim() }
+    } else if old.title.is_empty() || old.title == infinitzoom.link.site_name(old.body) {
+        old.title = ""
+    }
+    if old.title.is_empty() { old.title = name.clone() }
+    let room = if kind.keeps_shape() { infinitzoom.lesson.fitted(old.area, area.w, area.h) } else { old.area }
+    a.board.items[i] = infinitzoom.board.Item { kind, body: body.clone(), area: room, needs: "", starts: 0.0, ends: 0.0, reveal: false, language: "", folder: "", ..old }
+    a.touch()
+}
+
+pub fn App.drop_picture(mut a: App, id: u64) {
+    a.unseen.retain({ known => known != id })
+    a.opening.retain({ one => one.0 != id })
+    let _ = a.sheets.remove(id)
+    if a.pictures.remove(id) is .Some(p) { a.stale.push(p.small); a.stale.push(p.large) }
+    let old: Vec<u64> = []
+    for token in a.wanted.keys_view() { if a.wanted.lookup(token) is .Some(w) { if w.item == id { old.push(token) } } }
+    for token in old { let _ = a.wanted.remove(token) }
+}
+
+priv fn App.board_uses(a: App, file: str) -> bool {
+    for item in a.board.items { if item.body == file { return true } }
+    false
+}
+
+priv fn App.stored(mut a: App, token: u64, ok: bool) needs { infinitzoom.stage.Stage } {
+    let .Some(made) = a.imports.remove(token) else { return }
+    if !ok {
+        a.say("Couldn't copy ${made.name} into this board. Check that your disk has free space.")
+        if made.fills is .Some(id) { if a.board.index_of(id) is .Some(i) { a.board.items[i].needs = "${made.name}: the file couldn't be copied"; a.touch() } }
+        return
+    }
+    if made.fills is .Some(id) {
+        if a.board.index_of(id) is .None { return }
+        if made.by.is_empty() { a.checkpoint() }
+        a.fill_card(id, made.kind, made.file, made.name, made.area)
+        if made.by.is_empty() { a.fly_to(id) }
+        return
+    }
+    a.checkpoint()
+    let id = a.board.add(made.kind, a.board.free_spot(made.area), made.name, made.file)
+    a.touch()
+    if made.alone { a.fly_to(id) } else if a.imports.len() == 0 { a.overview() }
+}
+
+pub fn App.measure_note(mut a: App, id: u64) needs { infinitzoom.stage.Stage } {
+    let .Some(i) = a.board.index_of(id) else { return }
+    let area = a.board.items[i].area
+    let width = std.num.max<f64>(area.w - NOTE_PAD * 2.0, 20.0)
+    if a.sheets.get_view(id) is .Some(sheet) {
+        if sheet.width == width && sheet.source == a.board.items[i].body { return }
+    }
+    let source = a.board.items[i].body.clone()
+    let rows: Vec<Row> = []
+    let head = true
+    for line in source.split("\n") {
+        if line.is_empty() { rows.push(Row { text: "", head }) }
+        let bullet = !head && (line.starts_with("- ") || line.starts_with("* "))
+        let words = if bullet { line[2..line.len()].clone() } else { line.clone() }
+        let room = if bullet { width - BULLET_W } else { width }
+        let dot = bullet
+        for piece in infinitzoom.stage.wrapped(words, head, room) {
+            rows.push(Row { text: piece.clone(), head, indent: bullet, dot })
+            dot = false
+        }
+        head = false
+    }
+    let tall: f64 = NOTE_PAD * 2.0
+    for row in rows { tall += if row.head { HEAD_LINE } else { BODY_LINE } }
+    let text_tall = tall - NOTE_PAD * 2.0
+    if tall > area.h { a.board.items[i].area = infinitzoom.camera.Area { h: tall, ..area } }
+    a.sheets.insert(id, Sheet { source, width, rows, tall: text_tall, ink: infinitzoom.look.PAPER_INK })
+    a.repaint(id)
+}
+
+priv fn App.measure_section(mut a: App, id: u64) needs { infinitzoom.stage.Stage } {
+    let .Some(item) = a.board.item(id) else { return }
+    let ink = infinitzoom.look.SECTION_INKS[item.tint.to_u64() % 5]
+    let source = item.heading()
+    if a.sheets.get_view(id) is .Some(sheet) { if sheet.source == source && sheet.ink == ink { return } }
+    let rows: Vec<Row> = [Row { text: source.clone(), head: true }]
+    let width = source.len().to_f64() * 22.0 + 40.0
+    a.sheets.insert(id, Sheet { source, width: std.num.min<f64>(width, 1200.0), rows, tall: HEAD_LINE, ink })
+    a.repaint(id)
+}
+
+priv fn App.repaint(mut a: App, id: u64) {
+    let picture = a.pictures.lookup(id) ?? Picture {}
+    a.pictures.insert(id, Picture { small_asked: false, ..picture })
+}
+
+priv fn App.paint_words(mut a: App, id: u64) needs { infinitzoom.stage.Stage } {
+    let picture = a.pictures.lookup(id) ?? Picture {}
+    if picture.small_asked || a.editing == .Some(id) { return }
+    a.pictures.insert(id, Picture { small_asked: true, ..picture })
+    let script: Vec<str> = []
+    let width: f64 = 0.0
+    let ink: u32 = 0
+    let section = if a.board.item(id) is .Some(item) { item.kind is .Section } else { false }
+    let scale = if section { TEXT_PICTURE_SCALE * 2.0 } else { TEXT_PICTURE_SCALE }
+    if a.sheets.get_view(id) is .Some(sheet) {
+        width = sheet.width
+        ink = sheet.ink
+        for row in sheet.rows {
+            let style = if row.head { "h" } else if row.dot { "d" } else if row.indent { "i" } else { "b" }
+            script.push("$style${row.text}")
+        }
+    }
+    if script.is_empty() { return }
+    if !infinitzoom.host.draws_every_script(infinitzoom.host.os()) && infinitzoom.host.is_beyond_latin(std.text.join(script, "\n")) { scale = scale * 2.0 }
+    let token = a.token()
+    a.wanted.insert(token, Wanted { item: id, large: false })
+    infinitzoom.stage.Stage.paint_words(std.bytes.of_str(std.text.join(script, "\n")), ink.to_u64(), width, scale, token)
+}
+
+priv fn App.sync_guide(mut a: App) needs { infinitzoom.stage.Stage } {
+    let rows = if a.presenting && a.guide_open { infinitzoom.guide.rows(a.board, a.heading_to(), !(a.face is .Off), a.script_open) } else { "" }
+    if rows == a.guide_shown { return }
+    if rows.is_empty() { infinitzoom.stage.Stage.guide_hide() } else { infinitzoom.stage.Stage.guide_show(std.bytes.of_str(rows)) }
+    a.guide_shown = move rows
+}
+
+priv fn App.guided(mut a: App, order: infinitzoom.guide.Order) needs { std.sys.Fs, infinitzoom.stage.Stage } {
+    match order {
+        .Camera => a.update(.ToggleFace)
+        .Script => a.update(.ToggleScript)
+        .Outline => a.update(.ToggleOutline)
+        .Stop => if a.tape is .Idle { a.set_presenting(false) } else { infinitzoom.stage.Stage.record_stop() }
+    }
+}
+
+pub fn App.prepare(mut a: App) needs { infinitzoom.stage.Stage } {
+    a.sync_guide()
+    let view = a.viewport()
+    let window = infinitzoom.camera.Area { x: 0.0, y: 0.0, w: view.w, h: view.h }
+    let flying = a.journey is .Some(_)
+    for i in 0..a.board.items.len() {
+        let id = a.board.items[i].id
+        let kind = a.board.items[i].kind
+        let seen = a.camera.to_screen(view, a.board.items[i].area)
+        if !seen.overlaps(window) { continue }
+        if kind is .Note { a.measure_note(id); a.paint_words(id); continue }
+        if kind is .Section { a.measure_section(id); a.paint_words(id); continue }
+        let picture = a.pictures.lookup(id) ?? Picture {}
+        if picture.missing { continue }
+        let sharp = seen.w * 2.0 > SMALL_SIDE.to_f64() * 1.1 && !flying && !kind.is_page()
+        if !picture.small_asked {
+            picture.small_asked = true
+            a.ask_picture(id, false)
+        }
+        if sharp && !picture.large_asked {
+            picture.large_asked = true
+            a.ask_picture(id, true)
+        }
+        a.pictures.insert(id, picture)
+    }
+}
+
+priv fn App.ask_picture(mut a: App, id: u64, large: bool) needs { infinitzoom.stage.Stage } {
+    let .Some(item) = a.board.item(id) else { return }
+    let token = a.token()
+    a.wanted.insert(token, Wanted { item: id, large })
+    let video: u64 = if item.kind is .Video { 1 } else { 0 }
+    let side = if large || item.kind.is_page() { LARGE_SIDE } else { SMALL_SIDE }
+    infinitzoom.stage.Stage.decode(std.bytes.of_str(a.item_file(item)), video, side, token)
+}
+
+pub fn App.take_picture(mut a: App, mut sh: ui.Window, token: u64, w: u64, h: u64) needs { ui.WindowHost, infinitzoom.stage.Stage } {
+    let bytes = Vec.filled<u8>(w * h * 4, 0u8)
+    let got = infinitzoom.stage.Stage.take_pixels(token, mut bytes)
+    let .Some(want) = a.wanted.remove(token) else { return }
+    if got == 0 || a.board.index_of(want.item) is .None { return }
+    let picture = a.pictures.lookup(want.item) ?? Picture { small_asked: true }
+    if want.large {
+        picture.large = sh.replace_image(picture.large, bytes.view_of(), w, h)
+        picture.large_asked = true
+    } else {
+        picture.small = sh.replace_image(picture.small, bytes.view_of(), w, h)
+    }
+    picture.missing = false
+    a.pictures.insert(want.item, picture)
+    a.trim_pictures(mut sh, want.item)
+    a.changed = true
+    if a.departure is .Some(d) { if d.token == token { a.launch(d.to, d.focus) } }
+}
+
+priv fn App.trim_pictures(mut a: App, mut sh: ui.Window, keep: u64) needs { ui.WindowHost } {
+    let large: Vec<u64> = []
+    for id in a.pictures.keys_view() {
+        if a.pictures.get_view(id) is .Some(p) { if !p.large.is_none() && !p.small.is_none() { large.push(id) } }
+    }
+    if large.len() <= LARGE_LIMIT { return }
+    let view = a.viewport()
+    let window = infinitzoom.camera.Area { x: 0.0, y: 0.0, w: view.w, h: view.h }
+    for id in large {
+        if id == keep { continue }
+        if a.board.item(id) is .Some(item) {
+            if a.camera.to_screen(view, item.area).overlaps(window) { continue }
+        }
+        let p = a.pictures.lookup(id) ?? Picture {}
+        sh.release_image(p.large)
+        a.pictures.insert(id, Picture { large: ui.ImageId.none(), large_asked: false, ..p })
+        return
+    }
+}
+
+priv fn App.picture_failed(mut a: App, token: u64) needs { infinitzoom.stage.Stage } {
+    if a.wanted.remove(token) is .Some(want) {
+        if a.board.item(want.item) is .Some(item) {
+            let p = a.pictures.lookup(want.item) ?? Picture {}
+            if p.best().is_none() {
+                a.pictures.insert(want.item, Picture { missing: true, small_asked: true, ..p })
+                if item.kind.is_page() && !a.unseen.contains(want.item) { a.unseen.push(want.item) }
+            }
+            a.changed = true
+        }
+    }
+    if a.departure is .Some(d) { if d.token == token { a.launch(d.to, d.focus) } }
+}
+
+pub fn App.release_pictures(mut a: App, mut sh: ui.Window) needs { ui.WindowHost } {
+    for id in a.pictures.keys_view() {
+        if a.pictures.get_view(id) is .Some(p) {
+            sh.release_image(p.small)
+            sh.release_image(p.large)
+        }
+    }
+    a.pictures = Map.new<u64, Picture>()
+}
+
+pub fn App.hear(mut a: App, mut sh: ui.Window, move event: infinitzoom.stage.Event) needs { ui.WindowHost, std.sys.Fs, infinitzoom.stage.Stage } {
+    match move event {
+        .Pinch { x, y, factor } => a.steer(a.camera.zoomed_at(a.viewport(), x, y, factor))
+        .Files { paths, x, y } => a.add_files(paths, x, y)
+        .Text { text, x, y } => a.text_arrived(text, x, y)
+        .Pixels { token, w, h } => {
+            let urgent = if a.departure is .Some(d) { d.token == token } else { false }
+            if a.journey is .Some(_) && !urgent { a.held_pixels.push((token, w, h)) } else { a.take_picture(mut sh, token, w, h) }
+        }
+        .PixelsFailed { token } => a.picture_failed(token)
+        .PageTitle { item, title } => a.page_named(item, title)
+        .PageLoaded { item } => { let _ = a.photograph(item) }
+        .PageAddress { item, address } => a.page_moved(item, address)
+        .NoteText { item, text } => {
+            if a.board.index_of(item) is .Some(i) && a.editing == .Some(item) {
+                a.history.by_hand(a.board)
+                a.board.items[i].body = move text
+                a.measure_note(item)
+                a.place_natives()
+                a.touch()
+            }
+        }
+        .NoteDone => a.end_edit()
+        .SourceText { item, text } => a.source_typed(item, text)
+        .SourceDone => a.finish_source()
+        .RunAsked { item } => a.run_card(item)
+        .JumpAsked { item } => a.fly_to(item)
+        .Ran { item, token, running, code, text } => a.ran(item, token, running, code, text)
+        .Leave => a.overview()
+        .Step { forward } => a.step(forward)
+        .Stored { token, ok } => a.stored(token, ok)
+        .Pan { dx, dy, zooming } => {
+            let x: f64 = 0.0
+            let y: f64 = 0.0
+            infinitzoom.stage.Stage.pointer(mut x, mut y)
+            a.steer(if zooming { a.camera.zoomed_at(a.viewport(), x, y, std.f64.exp(-dy * 0.01)) } else { a.camera.panned(dx, dy) })
+        }
+        .ScriptText { item, text } => if a.board.index_of(item) is .Some(i) {
+            a.history.by_hand(a.board)
+            a.board.items[i].script = move text
+            a.touch()
+        }
+        .RecordingStarted => a.reel_rolls()
+        .RecordingPaused => { a.tape = .Paused; a.hold_video(); a.changed = true }
+        .RetakeAsked => a.retake()
+        .RecordingSaved { path } => a.reel_saved(path)
+        .Asked { token, line } => infinitzoom.agent.hear(mut a, token, line)
+        .Snapshot { token, picture } => infinitzoom.agent.picture_taken(a, token, picture)
+        .Words { token, text } => a.captions_ready(token, text)
+        .NoWords { token, why } => a.captions_failed(token, why)
+        .RecordingFailed { why } => { a.recording_over(); a.say("Recording stopped. $why"); a.notice_until = a.now_ns + NOTICE_NS * 3 }
+        .RecordingCancelled => a.recording_over()
+        .CameraRefused { why } => { a.show_face(.Off); a.say(why) }
+        .CameraNext => a.update(.NextFace)
+        .CameraMenu => infinitzoom.stage.Stage.menu(std.bytes.of_str(infinitzoom.face.menu(a.look, a.face, a.look_open)))
+        .Chosen { code, value } => if infinitzoom.face.read(code, value) is .Some(order) { a.update(.Face(order)) } else if infinitzoom.content.read(code) is .Some(choice) { a.update(.Create(choice)) } else if infinitzoom.guide.read(code) is .Some(order) { a.guided(order) }
+        .Frame => a.changed = true
+    }
+}
+
+priv fn App.text_arrived(mut a: App, text: str, x: f64, y: f64) needs { infinitzoom.stage.Stage } {
+    if infinitzoom.content.pasted(text) is .Some(made) {
+        if text.len() > infinitzoom.content.LARGEST_SOURCE { a.say("That's too long to paste. Save it as a file and drop the file here."); return }
+        let id = a.add_written(made, "", x, y)
+        a.fly_to(id)
+        return
+    }
+    match infinitzoom.link.read(text) {
+        .Page(url) => a.add_page(url, x, y)
+        .Words(words) => if !words.trim().is_empty() { a.add_note(words.trim(), x, y) }
+    }
+}
+
+pub fn App.settle_pictures(mut a: App, mut sh: ui.Window) needs { ui.WindowHost, infinitzoom.stage.Stage } {
+    if a.journey is .Some(_) || a.held_pixels.is_empty() { return }
+    let held = std.mem.take(mut a.held_pixels)
+    for one in held { a.take_picture(mut sh, one.0, one.1, one.2) }
+}
+
+pub fn App.release_stale(mut a: App, mut sh: ui.Window) needs { ui.WindowHost } {
+    let old = std.mem.take(mut a.stale)
+    for image in old { sh.release_image(image) }
+}
+
+priv fn App.page_named(mut a: App, id: u64, title: str) {
+    let .Some(i) = a.board.index_of(id) else { return }
+    let clean = title.trim()
+    if clean.is_empty() || !(a.board.items[i].kind is .Website) { return }
+    let named = !a.board.items[i].title.is_empty() && a.board.items[i].title != infinitzoom.link.site_name(a.board.items[i].body)
+    if named { return }
+    a.board.items[i].title = move clean
+    if a.selected == .Some(id) { a.sync_title() }
+    a.touch()
+}
+
+priv fn App.page_moved(mut a: App, id: u64, address: str) {
+    let .Some(i) = a.board.index_of(id) else { return }
+    if !(a.board.items[i].kind is .Website) || !address.starts_with("http") || a.board.items[i].body == address { return }
+    a.board.items[i].body = address.clone()
+    a.touch()
+}
+
+pub fn App.name_typed(mut a: App, move change: ui.FieldChange) {
+    let _ = a.name_field.apply_change(change)
+    a.history.by_hand(a.board)
+    a.board.name = if a.name_field.value.trim().is_empty() { "Untitled board" } else { a.name_field.value.clone() }
+    for entry in mut a.boards { if entry.id == a.board_id { entry.name = a.board.name.clone() } }
+    a.touch()
+}
+
+pub fn App.goal_typed(mut a: App, move change: ui.FieldChange) {
+    let _ = a.goal_field.apply_change(change)
+    a.history.by_hand(a.board)
+    a.board.goal = a.goal_field.value.trim()
+    a.touch()
+}
+
+pub fn App.address_typed(mut a: App, move change: ui.FieldChange) {
+    let _ = a.address_field.apply_change(change)
+    a.changed = true
+}
+
+pub fn App.title_typed(mut a: App, move change: ui.FieldChange) {
+    let _ = a.title_field.apply_change(change)
+    a.history.by_hand(a.board)
+    if a.selected is .Some(id) {
+        if a.board.index_of(id) is .Some(i) { a.board.items[i].title = a.title_field.value.clone() }
+    }
+    a.touch()
+}
+
+pub fn App.open_address(mut a: App) {
+    a.address_field.set("")
+    a.panel = .Address
+    a.changed = true
+}
+
+pub fn App.step(mut a: App, forward: bool) needs { infinitzoom.stage.Stage } {
+    if forward && a.reveal_next() { return }
+    let from = if a.departure is .Some(d) { d.focus } else if a.focus is .Some(_) { a.focus } else { a.selected }
+    let next = a.board.step_from(from, forward)
+    if next is .Some(id) { if next != a.focus { a.fly_to(id) } }
+}
+
+pub fn App.forget_item(mut a: App, id: u64) needs { infinitzoom.stage.Stage } {
+    if a.editing == .Some(id) { a.end_edit() }
+    if a.source == .Some(id) && a.board.index_of(id) is .None { a.close_source() }
+    if a.live_page == .Some(id) { a.live_page = .None }
+    infinitzoom.stage.Stage.page_close(id)
+    a.forget_outcome(id)
+    if a.playing is .Some(p) {
+        if p.item == id {
+            infinitzoom.stage.Stage.video_close(id)
+            a.playing = .None
+        }
+    }
+    if a.focus == .Some(id) { a.focus = .None }
+    if a.selected == .Some(id) { a.selected = .None }
+}
+
+pub fn App.travel(mut a: App, back: bool) -> bool needs { infinitzoom.stage.Stage } {
+    a.end_edit()
+    let before = a.board.clone()
+    let moved = if back { a.history.undo(mut a.board) } else { a.history.redo(mut a.board) }
+    if !moved { return false }
+    a.notice = .None
+    for old in before.items {
+        let same = if a.board.item(old.id) is .Some(now) { now.kind == old.kind && (now.kind is .Note | .Section || now.body == old.body) } else { false }
+        let rewritten = if a.board.item(old.id) is .Some(now) { now.kind == old.kind && now.kind.is_written() } else { false }
+        if rewritten {
+            if a.board.item(old.id) is .Some(now) { if now.body != old.body || now.language != old.language { a.forget_outcome(old.id) } }
+            a.render_card(old.id)
+            continue
+        }
+        if !same { a.forget_item(old.id); a.drop_picture(old.id) }
+    }
+    a.sync_source()
+    a.after_time_travel()
+    true
+}
+
+priv fn App.after_time_travel(mut a: App) needs { infinitzoom.stage.Stage } {
+    if a.live_page is .Some(id) { if a.board.index_of(id) is .None { a.forget_item(id) } }
+    if a.playing is .Some(p) { if a.board.index_of(p.item) is .None { a.forget_item(p.item) } }
+    if a.selected is .Some(id) { if a.board.index_of(id) is .None { a.selected = .None; a.focus = .None } }
+    a.name_field.set(a.board.name)
+    a.goal_field.set(a.board.goal)
+    a.sync_title()
+    a.sync_script()
+    a.touch()
+    a.place_natives()
+}
+
+pub fn App.resize_handle(a: App) -> Option<infinitzoom.camera.Area> {
+    if a.presenting || a.journey is .Some(_) { return .None }
+    let .Some(id) = a.selected else { return .None }
+    let .Some(item) = a.board.item(id) else { return .None }
+    let r = a.camera.to_screen(a.viewport(), item.area)
+    .Some(infinitzoom.camera.Area { x: r.x + r.w - 10.0, y: r.y + r.h - 10.0, w: 20.0, h: 20.0 })
+}
+
+priv fn App.press(mut a: App, x: f64, y: f64, clicks: u32) needs { infinitzoom.stage.Stage } {
+    a.end_edit()
+    a.panel = .Closed
+    a.changed = true
+    if a.resize_handle() is .Some(handle) {
+        if handle.contains(x, y) {
+            a.checkpoint()
+            a.drag = .Sizing { id: a.selected ?? 0, x, y }
+            return
+        }
+    }
+    let view = a.viewport()
+    a.drag = .Pressed { id: a.board.hit(a.camera.world_x(view, x), a.camera.world_y(view, y)), x, y, clicks }
+}
+
+priv fn App.grab(mut a: App, id: Option<u64>, x: f64, y: f64) {
+    a.drag = .Panning { x, y }
+    if a.presenting { return }
+    let .Some(known) = id else { return }
+    let .Some(item) = a.board.item(known) else { return }
+    if item.kind is .Section {
+        let depth = a.camera.world_y(a.viewport(), y) - item.area.y
+        if depth * a.camera.zoom > std.num.max<f64>(SECTION_BAND * a.camera.zoom, 34.0) { return }
+    }
+    a.checkpoint()
+    a.board.raise(known)
+    a.selected = .Some(known)
+    a.sync_title()
+    a.drag = .Moving { ids: a.board.carried_by(known), x, y }
+}
+
+priv fn App.drag_to(mut a: App, x: f64, y: f64) needs { infinitzoom.stage.Stage } {
+    match a.drag.clone() {
+        .Idle => ()
+        .Pressed { id, x: x0, y: y0, .. } => {
+            if std.f64.abs(x - x0) + std.f64.abs(y - y0) > DRAG_SLACK {
+                a.grab(id, x0, y0)
+                a.drag_to(x, y)
+            }
+        }
+        .Panning { x: x0, y: y0 } => {
+            a.steer(a.camera.panned(x0 - x, y0 - y))
+            a.drag = .Panning { x, y }
+        }
+        .Moving { ids, x: x0, y: y0 } => {
+            a.history.by_hand(a.board)
+            a.board.shift(ids.view_of(), (x - x0) / a.camera.zoom, (y - y0) / a.camera.zoom)
+            a.drag = .Moving { ids, x, y }
+            a.place_natives()
+            a.touch()
+        }
+        .Sizing { id, x: x0, y: y0 } => {
+            let .Some(item) = a.board.item(id) else { return }
+            a.history.by_hand(a.board)
+            a.board.resize(id, item.area.w + (x - x0) / a.camera.zoom, item.area.h + (y - y0) / a.camera.zoom)
+            if item.kind is .Code { a.render_soon(id) }
+            a.drag = .Sizing { id, x, y }
+            a.place_natives()
+            a.touch()
+        }
+    }
+}
+
+priv fn App.release(mut a: App, x: f64, y: f64) needs { infinitzoom.stage.Stage } {
+    if !(a.drag is .Idle) { a.drag_to(x, y) }
+    let ended = std.mem.replace(mut a.drag, Drag.Idle)
+    a.changed = true
+    let .Pressed { id, clicks, .. } = ended else { return }
+    let .Some(known) = id else {
+        if clicks >= 2 && !a.presenting { a.add_note("", x, y); return }
+        a.selected = .None
+        return
+    }
+    let .Some(item) = a.board.item(known) else { return }
+    if item.kind is .Section && clicks >= 2 && !a.presenting { a.add_note("", x, y); return }
+    if item.kind is .Note && clicks >= 2 && !a.presenting {
+        if a.journey is .Some(_) { a.edit_on_landing = true } else { a.begin_edit(known) }
+        return
+    }
+    if item.kind.is_written() && clicks >= 2 && !a.presenting {
+        if a.journey is .Some(_) { a.edit_on_landing = true } else { a.open_source(known) }
+        return
+    }
+    if a.focus == .Some(known) && a.journey is .None && a.is_framed(item) {
+        if item.kind is .Video { a.toggle_play() }
+        return
+    }
+    a.fly_to(known)
+}
+
+priv fn App.is_framed(a: App, item: infinitzoom.board.Item) -> bool {
+    let want = infinitzoom.camera.framing(item.area, a.viewport())
+    let ratio = a.camera.zoom / want.zoom
+    let off = std.f64.abs(a.camera.x - want.x) + std.f64.abs(a.camera.y - want.y)
+    ratio > 0.97 && ratio < 1.03 && off * a.camera.zoom < 30.0
+}
+
+pub fn App.toggle_play(mut a: App) needs { infinitzoom.stage.Stage } {
+    let .Some(p) = a.playing else { return }
+    infinitzoom.stage.Stage.video_play(p.item, if p.running { 0 } else { 1 })
+    a.playing = .Some(Playing { running: !p.running, ..p })
+    a.changed = true
+}
+
+pub fn App.set_presenting(mut a: App, on: bool) needs { infinitzoom.stage.Stage } {
+    a.end_edit()
+    if a.presenting == on { return }
+    a.presenting = on
+    if on {
+        a.close_source()
+        let shown = a.outcomes.keys_view().to_vec()
+        a.forget_outcomes()
+        for id in shown { a.render_card(id) }
+    }
+    a.opened = Map.new<u64, u64>()
+    a.panel = .Closed
+    a.fullscreen_wanted = true
+    infinitzoom.stage.Stage.presenting(if on { 1 } else { 0 })
+    if on && a.focus is .None {
+        let first = if a.selected is .Some(_) { a.selected } else { a.board.step_from(.None, true) }
+        if first is .Some(id) { a.fly_to(id) }
+    } else {
+        a.reframe()
+    }
+    a.changed = true
+}
+
+priv fn App.escape(mut a: App) needs { infinitzoom.stage.Stage } {
+    if a.editing is .Some(_) { a.end_edit(); return }
+    if !(a.panel is .Closed) { a.panel = .Closed; a.changed = true; return }
+    if !(a.mark is .Off) { a.pick(.Off); a.changed = true; return }
+    if a.look_open { a.toggle_look_panel(); return }
+    if a.face is .Full { a.wake_face(); return }
+    if a.source is .Some(_) { a.finish_source(); return }
+    if a.focus is .Some(_) { a.overview(); return }
+    if a.presenting { a.set_presenting(false); return }
+    a.selected = .None
+    a.changed = true
+}
+
+pub fn App.update(mut a: App, move msg: Msg) needs { std.sys.Fs, infinitzoom.stage.Stage } {
+    a.changed = true
+    match move msg {
+        .Down { x, y, clicks } => a.press(x, y, clicks)
+        .Move { x, y } => a.drag_to(x, y)
+        .Up { x, y } => a.release(x, y)
+        .LostPointer => a.drag = .Idle
+        .ResizeStart { .. } => ()
+        .Wheel { x, y, dx, dy, zooming } => {
+            if zooming {
+                a.steer(a.camera.zoomed_at(a.viewport(), x, y, std.f64.exp(-dy * 0.01)))
+            } else {
+                a.steer(a.camera.panned(dx, dy))
+            }
+        }
+        .Use(tool) => match tool {
+            .Note => a.add_note("", -1.0, -1.0)
+            .Section => a.add_section()
+            .Files => infinitzoom.stage.Stage.pick_files()
+            .Website => if a.panel is .Address { a.panel = .Closed } else { a.open_address() }
+        }
+        .FlyTo(id) => a.fly_to(id)
+        .Step(forward) => a.step(forward)
+        .Overview => a.overview()
+        .ZoomBy(factor) => {
+            let v = a.viewport()
+            a.steer(a.camera.zoomed_at(v, v.w / 2.0, v.h / 2.0, factor))
+        }
+        .Present => a.set_presenting(!a.presenting)
+        .Escape => a.escape()
+        .ToggleOutline => if a.presenting { a.guide_open = !a.guide_open } else { a.outline = !a.outline; a.reframe() }
+        .PresenterMenu => infinitzoom.stage.Stage.menu(std.bytes.of_str(infinitzoom.guide.menu(!(a.face is .Off), a.script_open, a.guide_open)))
+        .ToggleBoards => a.panel = if a.panel is .Boards { Panel.Closed } else { Panel.Boards }
+        .OpenBoard(id) => if id != a.board_id { a.open_board(id) } else { a.panel = .Closed }
+        .NewBoard => a.new_board()
+        .NameChanged(change) => a.name_typed(move change)
+        .AddressChanged(change) => a.address_typed(move change)
+        .DoneTyping => ()
+        .DeleteBoard(id) => a.delete_board(id)
+        .AddAddress => {
+            if infinitzoom.link.address(a.address_field.value) is .Some(url) {
+                a.panel = .Closed
+                a.add_page(url, -1.0, -1.0)
+            }
+        }
+        .TitleChanged(change) => a.title_typed(move change)
+        .Edit => if a.selected is .Some(id) {
+            if a.source == .Some(id) { a.finish_source() } else { a.edit_on_landing = true; a.fly_to(id) }
+        }
+        .Activate => a.activate()
+        .Delete => if a.selected is .Some(id) && !a.presenting {
+            a.checkpoint()
+            a.forget_item(id)
+            let _ = a.board.remove(id)
+            a.touch()
+        }
+        .Duplicate => if a.selected is .Some(id) {
+            a.checkpoint()
+            if a.board.duplicate(id) is .Some(made) { a.selected = .Some(made); a.sync_title() }
+            a.touch()
+        }
+        .Tint(tint) => if a.selected is .Some(id) {
+            a.end_edit()
+            a.checkpoint()
+            if a.board.index_of(id) is .Some(i) { a.board.items[i].tint = tint }
+            a.render_card(id)
+            a.touch()
+        }
+        .Reorder(down) => if a.selected is .Some(id) {
+            a.checkpoint()
+            let _ = a.board.move_in_order(id, down)
+            a.touch()
+        }
+        .Undo => { let _ = a.travel(true) }
+        .Redo => { let _ = a.travel(false) }
+        .Paste => if infinitzoom.stage.Stage.paste() == 0 { a.say("There's nothing to paste. Copy a link, picture, file or some text first.") }
+        .PageAction(action) => if a.live_page is .Some(id) { infinitzoom.stage.Stage.page_go(id, action) }
+        .TogglePlay => a.toggle_play()
+        .ToggleMute => if a.playing is .Some(p) {
+            infinitzoom.stage.Stage.video_mute(p.item, if p.muted { 0 } else { 1 })
+            a.playing = .Some(Playing { muted: !p.muted, ..p })
+        }
+        .Seek(part) => if a.playing is .Some(p) { infinitzoom.stage.Stage.video_seek(p.item, part * p.length) }
+        .DismissNotice => {
+            a.notice = .None
+            if a.last_recording is .Some(_) { a.update(.ShowRecording) }
+        }
+        .ShowRecording => {
+            if a.last_recording is .Some(path) { infinitzoom.stage.Stage.reveal(std.bytes.of_str(path)) }
+            a.last_recording = .None
+        }
+        .Pick(mark) => a.pick(mark)
+        .ClearInk => { let _ = infinitzoom.stage.Stage.ink_clear() }
+        .ToggleFace => a.show_face(if a.face is .Off { a.look.home } else { infinitzoom.face.Shape.Off })
+        .NextFace => a.show_face(if a.face is .Off { a.look.home } else { a.face.next() })
+        .Face(order) => a.direct_face(order)
+        .Create(choice) => a.create(choice)
+        .Run => a.run_card(0)
+        .CreateMenu => infinitzoom.stage.Stage.menu(std.bytes.of_str(infinitzoom.content.menu()))
+        .LanguageMenu => if a.selected is .Some(id) {
+            if a.board.item(id) is .Some(item) { infinitzoom.stage.Stage.menu(std.bytes.of_str(infinitzoom.content.language_menu(item.language))) }
+        }
+        .ToggleScript => {
+            a.script_open = !a.script_open
+            if a.script_open { a.sync_script() } else { infinitzoom.stage.Stage.script_hide() }
+        }
+        .ToggleRecordPanel => if a.tape is .Idle { a.panel = if a.panel is .Record { Panel.Closed } else { Panel.Record } } else { infinitzoom.stage.Stage.record_stop() }
+        .ToggleMicrophone => a.microphone = !a.microphone
+        .ToggleWholeScreen => a.whole_screen = !a.whole_screen
+        .StartRecording => a.start_recording()
+        .StopRecording => infinitzoom.stage.Stage.record_stop()
+        .PunchIn => a.punch_in()
+        .ClipStart => if a.playing is .Some(p) { a.set_clip(.Some(p.at), .None) }
+        .ClipEnd => if a.playing is .Some(p) { a.set_clip(.None, .Some(p.at)) }
+        .ClipWhole => a.set_clip(.Some(0.0), .Some(0.0))
+        .GoalChanged(change) => a.goal_typed(move change)
+        .ToggleReveal => if a.selected is .Some(id) {
+            a.checkpoint()
+            if a.board.index_of(id) is .Some(i) { a.board.items[i].reveal = !a.board.items[i].reveal }
+            a.touch()
+        }
+        .HaveIt => if a.selected is .Some(id) {
+            a.checkpoint()
+            if a.board.index_of(id) is .Some(i) { a.board.items[i].needs = "" }
+            a.touch()
+        }
+        .PauseRecording => a.pause_recording()
+        .Retake => a.retake()
+        .ToggleCaptions => a.captions_on = !a.captions_on
+        .ToggleAgentPanel => a.panel = if a.panel is .Agents { Panel.Closed } else { Panel.Agents }
+        .ToggleAgents => {
+            a.agents_allowed = !a.agents_allowed
+            if a.agents_allowed { std.sys.Fs.remove(a.agents_off_path()) ?? () } else { std.sys.write_text(a.agents_off_path(), "off") ?? () }
+        }
+        .CopySetup(claude) => {
+            infinitzoom.stage.Stage.copy(std.bytes.of_str(infinitzoom.agent.setup(infinitzoom.stage.program(), claude)))
+            a.say(if claude { "Copied. Paste it into a terminal and press Return." } else { "Copied. Paste it into your app's MCP settings." })
+        }
+        .AnswerAgent(yes) => a.answer_agent(yes)
+    }
+}
+
+priv fn App.activate(mut a: App) needs { infinitzoom.stage.Stage } {
+    let .Some(id) = a.selected else { a.step(true); return }
+    if a.focus != .Some(id) { a.fly_to(id); return }
+    let .Some(item) = a.board.item(id) else { return }
+    match item.kind {
+        .Video => a.toggle_play()
+        .Note => if !a.presenting { a.begin_edit(id) }
+        .Html | .Code | .Markdown => if a.presenting { a.step(true) } else { a.open_source(id) }
+        _ => a.step(true)
+    }
+}

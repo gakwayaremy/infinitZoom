@@ -1,0 +1,781 @@
+namespace infinitzoom.agent
+
+priv const COLORS: [str; 5] = ["yellow", "green", "blue", "coral", "white"]
+priv const ANSWER_NS: u64 = 60_000_000_000
+priv const MOST_CARDS: u64 = 200
+priv const ACTIVITY: u64 = 6
+
+pub struct Refused { pub why: str }
+
+@derive(std.Json)
+priv struct CardIn {
+    title: Option<str> = .None
+    text: Option<str> = .None
+    url: Option<str> = .None
+    path: Option<str> = .None
+    html: Option<str> = .None
+    code: Option<str> = .None
+    language: Option<str> = .None
+    markdown: Option<str> = .None
+    needs: Option<str> = .None
+    script: Option<str> = .None
+    seconds: Option<f64> = .None
+    color: Option<str> = .None
+    reveal: Option<bool> = .None
+    clip_start: Option<f64> = .None
+    clip_end: Option<f64> = .None
+}
+
+@derive(std.Json)
+priv struct SectionIn { title: str = "", color: Option<str> = .None, cards: Vec<CardIn> = [] }
+
+@derive(std.Json)
+priv struct Args {
+    board: str = ""
+    format: str = "json"
+    name: str = ""
+    goal: Option<str> = .None
+    card: str = ""
+    after: str = ""
+    section: str = ""
+    step: str = ""
+    action: str = ""
+    on: bool = false
+    playing: Option<bool> = .None
+    at: Option<f64> = .None
+    camera: Option<bool> = .None
+    microphone: Option<bool> = .None
+    whole_screen: Option<bool> = .None
+}
+
+@derive(std.Json)
+priv struct NewCards { cards: Vec<CardIn> = [] }
+
+@derive(std.Json)
+priv struct NewSections { sections: Vec<SectionIn> = [] }
+
+@derive(std.Json)
+priv struct Picks { cards: Vec<str> = [] }
+
+@derive(std.Json)
+priv struct Named { id: u64, title: str }
+
+@derive(std.Json)
+priv struct Done { done: str, board: str, cards: Vec<Named> = [], minutes: f64, script_minutes: f64, still_needed: Vec<infinitzoom.lesson.Missing> = [] }
+
+@derive(std.Json)
+priv struct BoardLine { board: str, name: str, open: bool }
+
+@derive(std.Json)
+priv struct Status {
+    board: str
+    name: str
+    on_screen: Option<Named>
+    bullets_showing: Option<u64>
+    presenting: bool
+    person_is_typing_in: Option<Named>
+    recording: str
+    recorded_seconds: f64
+    camera: str
+    video_playing: Option<bool>
+    video_at: Option<f64>
+    video_length: Option<f64>
+    waiting_for_person: str
+}
+
+@derive(std.Json)
+priv struct LogLine { time: str, who: str, tool: str, ok: bool, board: str, note: str }
+
+pub fn setup(program: str, claude: bool) -> str {
+    if claude { return "claude mcp add --scope user infinitzoom -- \"$program\" mcp" }
+    "{\n  \"mcpServers\": {\n    \"infinitzoom\": { \"command\": ${std.json.encode(program)}, \"args\": [\"mcp\"] }\n  }\n}"
+}
+
+pub fn hear(mut a: infinitzoom.app.App, token: u64, line: str) needs { std.sys.Fs, infinitzoom.stage.Stage } {
+    let request = std.json.decode<infinitzoom.wire.Request>(line) catch {
+        _ => {
+            send(token, infinitzoom.wire.Reply { ok: false, text: "That request couldn't be read." })
+            return
+        }
+    }
+    let answered = try { run(mut a, token, request)? } catch { r => { finish(mut a, token, request.who, request.tool, false, r.why); return } }
+    if answered is .Some(text) { finish(mut a, token, request.who, request.tool, true, text) }
+}
+
+priv fn send(token: u64, reply: infinitzoom.wire.Reply) needs { infinitzoom.stage.Stage } {
+    infinitzoom.stage.Stage.reply(token, std.bytes.of_str(std.json.encode(reply)))
+}
+
+priv fn finish(mut a: infinitzoom.app.App, token: u64, who: str, tool: str, ok: bool, text: str) needs { infinitzoom.stage.Stage } {
+    send(token, infinitzoom.wire.Reply { ok, text: text.clone() })
+    write_down(a, who, tool, ok, if ok { "" } else { text })
+}
+
+priv fn write_down(a: infinitzoom.app.App, who: str, tool: str, ok: bool, note: str) needs { infinitzoom.stage.Stage } {
+    let line = LogLine { time: infinitzoom.stage.clock(), who: who.clone(), tool: tool.clone(), ok, board: a.board_id.clone(), note: note.clone() }
+    infinitzoom.stage.Stage.append(std.bytes.of_str(std.path.join(a.root, "agent-log.jsonl")), std.bytes.of_str(std.json.encode(line)))
+}
+
+pub fn picture_taken(a: infinitzoom.app.App, token: u64, picture: str) needs { infinitzoom.stage.Stage } {
+    let ok = !picture.is_empty()
+    let words = if !ok { "The window couldn't be captured. Call get_board to read the board instead." } else { on_screen_words(a) }
+    send(token, infinitzoom.wire.Reply { ok, text: words, image: picture.clone() })
+}
+
+priv fn on_screen_words(a: infinitzoom.app.App) -> str {
+    if a.focus is .Some(id) { if a.board.item(id) is .Some(item) { return "On screen: ${item.heading()} (card $id) on ${a.board.name}." } }
+    "On screen: the whole board, ${a.board.name}."
+}
+
+priv fn remember(mut a: infinitzoom.app.App, words: str) {
+    a.activity.insert(0, words.clone()) ?? ()
+    a.activity.truncate(ACTIVITY)
+    a.changed = true
+}
+
+priv fn announce(mut a: infinitzoom.app.App, who: str, words: str) {
+    remember(mut a, "$who $words")
+    a.tell("$who $words. ${infinitzoom.host.worded("Cmd Z")} takes it back.")
+}
+
+priv fn read<T: std.Json>(args: std.json.Value) -> T fails { Refused } {
+    std.json.decode<T>(args.encode()) catch { b => fail Refused { why: "The fields couldn't be read. ${b}" } }
+}
+
+priv fn run(mut a: infinitzoom.app.App, token: u64, request: infinitzoom.wire.Request) -> Option<str> needs { std.sys.Fs, infinitzoom.stage.Stage } fails { Refused } {
+    if !a.agents_allowed { fail Refused { why: "The person has turned off agent access in infinitZoom. Ask them to turn it on in the agent panel." } }
+    let args = read<Args>(request.args)?
+    let who = request.who
+    match request.tool {
+        "get_board" => .Some(get_board(a, args)?)
+        "list_boards" => .Some(list_boards(a))
+        "get_status" => .Some(status(a))
+        "get_recording" => .Some(get_recording(a)?)
+        "look" => {
+            if !args.card.is_empty() { a.fly_to(find(a.board, args.card)?) }
+            a.want_look(token)
+            write_down(a, who, "look", true, "")
+            .None
+        }
+        "create_lesson" => .Some(create_lesson(mut a, who, args, read<NewSections>(request.args)?.sections)?)
+        "open_board" => .Some(open_board(mut a, who, args)?)
+        "delete_board" => { ask_delete(mut a, token, who, args)?; .None }
+        "go_to" => .Some(go_to(mut a, args)?)
+        "present" => {
+            if !(a.tape is .Idle) { fail Refused { why: "A recording is running, so the board is already presenting. Use control_recording to stop it." } }
+            a.set_presenting(args.on)
+            .Some(if args.on { "Presenting. Call go_to with step next to move on." } else { "Stopped presenting." })
+        }
+        "play_video" => .Some(play_video(mut a, args)?)
+        "start_recording" => { ask_record(mut a, token, who, args)?; .None }
+        "control_recording" => .Some(control_recording(mut a, args)?)
+        edit => {
+            same_board(a, args.board)?
+            .Some(change(mut a, who, edit, args, request.args)?)
+        }
+    }
+}
+
+priv fn change(mut a: infinitzoom.app.App, who: str, tool: str, args: Args, raw: std.json.Value) -> str needs { std.sys.Fs, infinitzoom.stage.Stage } fails { Refused } {
+    match tool {
+        "add_section" => add_section(mut a, who, read<SectionIn>(raw)?)?
+        "add_cards" => add_cards(mut a, who, args, read<NewCards>(raw)?.cards)?
+        "update_card" => update_card(mut a, who, args, read<CardIn>(raw)?)?
+        "move_card" => move_card(mut a, who, args)?
+        "remove_cards" => remove_cards(mut a, who, read<Picks>(raw)?.cards)?
+        "update_board" => update_board(mut a, who, args)?
+        "tidy_board" => tidy_board(mut a, who)?
+        "undo" => undo(mut a, who)?
+        _ => fail Refused { why: "This version of infinitZoom doesn't have a tool called '$tool'. Restart the app and try again." }
+    }
+}
+
+priv fn same_board(a: infinitzoom.app.App, wanted: str) fails { Refused } {
+    if wanted.is_empty() || wanted == a.board_id || std.text.eq_fold(wanted, a.board.name) { return }
+    fail Refused { why: "Board '$wanted' isn't open. The person is on ${a.board.name} (${a.board_id}). Call open_board first." }
+}
+
+priv fn find(b: infinitzoom.board.Board, wanted: str) -> u64 fails { Refused } {
+    let clean = wanted.trim()
+    let number = std.num.parse_u64(clean) ?? 0
+    if number > 0 && b.index_of(number) is .Some(_) { return number }
+    let matches: Vec<u64> = []
+    for item in b.items { if std.text.eq_fold(item.heading(), clean) { matches.push(item.id) } }
+    if matches.len() == 1 { return matches[0] }
+    if matches.is_empty() { fail Refused { why: "There is no card '$clean' on ${b.name}. Call get_board to see the ids." } }
+    let ids: Vec<str> = []
+    for id in matches { ids.push("$id") }
+    fail Refused { why: "${matches.len()} cards are called '$clean'. Use one of these ids: ${std.text.join(ids, ", ")}." }
+}
+
+priv fn find_section(b: infinitzoom.board.Board, wanted: str) -> u64 fails { Refused } {
+    let id = find(b, wanted)?
+    if b.item(id) is .Some(item) { if item.kind is .Section { return id } }
+    fail Refused { why: "'$wanted' is a card, not a section." }
+}
+
+priv fn find_board(a: infinitzoom.app.App, wanted: str) -> infinitzoom.library.Entry fails { Refused } {
+    let matches: Vec<infinitzoom.library.Entry> = []
+    for entry in a.boards {
+        if entry.id == wanted { return entry.clone() }
+        if std.text.eq_fold(entry.name, wanted.trim()) { matches.push(entry.clone()) }
+    }
+    if matches.len() == 1 { return matches[0].clone() }
+    if matches.is_empty() { fail Refused { why: "There is no board '$wanted'. Call list_boards to see them." } }
+    fail Refused { why: "${matches.len()} boards are called '$wanted'. Use the id from list_boards." }
+}
+
+priv fn not_typing(a: infinitzoom.app.App, id: u64) fails { Refused } {
+    if a.editing == .Some(id) || a.source == .Some(id) { fail Refused { why: "The person is typing in that card right now. Try again when get_status shows they're done." } }
+}
+
+priv fn not_on_air(a: infinitzoom.app.App) fails { Refused } {
+    if !(a.tape is .Idle) { fail Refused { why: "The person is recording ${a.board.name}. Wait until the recording ends." } }
+    if a.presenting { fail Refused { why: "The person is presenting ${a.board.name}. Wait until they finish, or call present with on set to false." } }
+    if a.editing is .Some(_) || a.source is .Some(_) { fail Refused { why: "The person is typing in a card right now. Try again when they're done." } }
+}
+
+priv fn names(b: infinitzoom.board.Board, ids: Vec<u64>) -> Vec<Named> {
+    let listed: Vec<Named> = []
+    for id in ids { if b.item(id) is .Some(item) { listed.push(Named { id, title: item.heading() }) } }
+    listed
+}
+
+priv fn done(a: infinitzoom.app.App, words: str, ids: Vec<u64>) -> str {
+    std.json.encode(Done {
+        done: words.clone()
+        board: a.board_id.clone()
+        cards: names(a.board, ids)
+        minutes: infinitzoom.lesson.minutes(infinitzoom.lesson.total_seconds(a.board))
+        script_minutes: infinitzoom.lesson.minutes(infinitzoom.lesson.script_seconds(a.board))
+        still_needed: infinitzoom.lesson.missing(a.board)
+    })
+}
+
+priv fn get_board(a: infinitzoom.app.App, args: Args) -> str needs { std.sys.Fs } fails { Refused } {
+    let id = a.board_id.clone()
+    let b = a.board.clone()
+    if !args.board.is_empty() && args.board != id {
+        let entry = find_board(a, args.board)?
+        if entry.id != id {
+            b = infinitzoom.library.load(a.root, entry.id) catch { _ => fail Refused { why: "Board '${args.board}' couldn't be read." } }
+            id = entry.id.clone()
+        }
+    }
+    if !args.card.is_empty() {
+        let .Some(item) = b.item(find(b, args.card)?) else { fail Refused { why: "That card is gone." } }
+        return std.json.encode(infinitzoom.lesson.view_whole_card(b, item))
+    }
+    if args.format == "markdown" { infinitzoom.lesson.markdown(b) } else { std.json.encode(infinitzoom.lesson.view(id, b)) }
+}
+
+priv fn list_boards(a: infinitzoom.app.App) -> str {
+    let lines: Vec<BoardLine> = []
+    for entry in a.boards { lines.push(BoardLine { board: entry.id.clone(), name: entry.name.clone(), open: entry.id == a.board_id }) }
+    std.json.encode(lines)
+}
+
+priv fn named(a: infinitzoom.app.App, id: Option<u64>) -> Option<Named> {
+    let .Some(known) = id else { return .None }
+    let .Some(item) = a.board.item(known) else { return .None }
+    .Some(Named { id: known, title: item.heading() })
+}
+
+priv fn status(a: infinitzoom.app.App) -> str {
+    let video = a.playing
+    std.json.encode(Status {
+        board: a.board_id.clone()
+        name: a.board.name.clone()
+        on_screen: named(a, a.focus)
+        bullets_showing: if a.heading_to() is .Some(id) { if a.bullets_open(id) is .Some(count) { .Some(count.0) } else { .None } } else { .None }
+        presenting: a.presenting
+        person_is_typing_in: named(a, a.editing)
+        recording: match a.tape { .Idle => "off", .Starting => "starting", .Rolling => "recording", .Paused => "paused" }
+        recorded_seconds: if a.tape is .Idle { 0.0 } else { a.tape_seconds }
+        camera: a.face.label()
+        video_playing: if video is .Some(p) { .Some(p.running) } else { .None }
+        video_at: if video is .Some(p) { .Some(p.at) } else { .None }
+        video_length: if video is .Some(p) { .Some(p.length) } else { .None }
+        waiting_for_person: if a.question is .Some(q) { q.text.clone() } else { "" }
+    })
+}
+
+priv fn get_recording(a: infinitzoom.app.App) -> str fails { Refused } {
+    let .Some(r) = a.recorded else { fail Refused { why: infinitzoom.host.worded("Nothing has been recorded since the app opened. Earlier recordings are in the person's Movies folder, under infinitZoom.") } }
+    std.json.encode(RecordingView { file: r.path.clone(), seconds: r.seconds, chapters: r.chapters.clone(), captions_file: r.captions.clone(), transcript: r.transcript.clone(), note: r.note.clone() })
+}
+
+@derive(std.Json)
+priv struct RecordingView { file: str, seconds: f64, chapters: str, captions_file: str, transcript: str, note: str }
+
+priv fn web_address(typed: str) -> str fails { Refused } {
+    let clean = typed.trim()
+    if infinitzoom.link.read(clean) is .Page(url) { return url.clone() }
+    fail Refused { why: "'$typed' isn't a web address. Use a full address that starts with https://." }
+}
+
+priv fn check(card: CardIn, at: str) needs { infinitzoom.stage.Stage } fails { Refused } {
+    let kinds: u64 = 0
+    if card.url is .Some(url) { kinds += 1; let _ = web_address(url)? }
+    if card.path is .Some(path) { kinds += 1; let _ = media(path)? }
+    if card.needs is .Some(needs) { if !needs.trim().is_empty() { kinds += 1 } }
+    for source in [card.html.clone(), card.code.clone(), card.markdown.clone()] {
+        let .Some(text) = source else { continue }
+        kinds += 1
+        if text.len() > infinitzoom.content.LARGEST_SOURCE { fail Refused { why: "$at is too long. Save it as a file and send its path." } }
+        if text.trim().is_empty() { fail Refused { why: "$at has an empty html, code or markdown field." } }
+        if card.text is .Some(_) { fail Refused { why: "$at can't have text as well as html, code or markdown." } }
+    }
+    if card.language is .Some(name) {
+        if infinitzoom.content.language_named(name) is .None { fail Refused { why: "$at: '$name' isn't a language the board colors. Use one of: ${language_ids()}." } }
+    }
+    if kinds > 1 { fail Refused { why: "$at can have only one of url, path, html, code, markdown and needs." } }
+    if card.clip_start is .Some(from) { if card.clip_end is .Some(to) { if to <= from { fail Refused { why: "$at: clip_end has to come after clip_start." } } } }
+}
+
+priv fn language_ids() -> str {
+    let ids: Vec<str> = []
+    for language in infinitzoom.content.languages() { ids.push(language.id.clone()) }
+    std.text.join(ids, ", ")
+}
+
+priv fn written(card: CardIn) -> Option<infinitzoom.content.Written> {
+    if card.html is .Some(body) { return .Some(infinitzoom.content.Written { kind: .Html, body: body.clone() }) }
+    if card.markdown is .Some(body) { return .Some(infinitzoom.content.Written { kind: .Markdown, body: body.clone() }) }
+    let .Some(body) = card.code else { return .None }
+    let language = if infinitzoom.content.language_named(card.language ?? "") is .Some(i) { infinitzoom.content.languages()[i].id.clone() } else { infinitzoom.content.guess(body) }
+    .Some(infinitzoom.content.Written { kind: .Code, body: body.clone(), language })
+}
+
+priv fn swap_in(mut a: infinitzoom.app.App, id: u64, made: infinitzoom.content.Written, folder: str) needs { infinitzoom.stage.Stage } {
+    let .Some(i) = a.board.index_of(id) else { return }
+    let known = a.board.items[i].language.clone()
+    if a.board.items[i].kind == made.kind && a.board.items[i].folder == folder {
+        a.board.items[i].body = made.body.clone()
+        a.board.items[i].needs = ""
+        a.forget_outcome(id)
+        if !known.is_empty() { a.board.items[i].language = known }
+        a.render_card(id)
+        return
+    }
+    a.fill_card(id, made.kind, made.body, made.title, infinitzoom.camera.Area { x: 0.0, y: 0.0, w: 0.0, h: 0.0 })
+    a.dress_written(id, made, folder)
+}
+
+priv struct Media { kind: infinitzoom.board.Kind, w: f64, h: f64 }
+
+priv fn media(path: str) -> Media needs { infinitzoom.stage.Stage } fails { Refused } {
+    let on = infinitzoom.host.os()
+    if !infinitzoom.host.is_full_path(on, path) { fail Refused { why: "'$path' has to be a full path that starts with ${infinitzoom.host.path_start(on)}." } }
+    let .Some(kind) = infinitzoom.link.kind_of_file(path) else { fail Refused { why: "'$path' isn't a kind of file the board takes. Images, MP4 or MOV videos, PDFs, HTML, code, Markdown and CSV files work." } }
+    if infinitzoom.stage.Stage.exists(std.bytes.of_str(path)) == 0 { fail Refused { why: "There is no readable file at '$path'." } }
+    let w: f64 = infinitzoom.lesson.PAGE_W
+    let h: f64 = infinitzoom.lesson.PAGE_H
+    if kind.keeps_shape() {
+        let video: u64 = if kind is .Video { 1 } else { 0 }
+        if infinitzoom.stage.Stage.media_size(std.bytes.of_str(path), video, mut w, mut h) == 0 { fail Refused { why: "'$path' is damaged or not a real ${infinitzoom.lesson.kind_name(kind)}." } }
+    }
+    if kind.is_written() {
+        let room = infinitzoom.content.room(kind)
+        w = room.0
+        h = room.1
+    }
+    Media { kind, w, h }
+}
+
+priv fn check_all(cards: Vec<CardIn>, at: str) needs { infinitzoom.stage.Stage } fails { Refused } {
+    if cards.len() > MOST_CARDS { fail Refused { why: "Send at most $MOST_CARDS cards in one call." } }
+    for i in 0..cards.len() { check(cards[i], "$at[$i]")? }
+}
+
+priv fn tint(color: Option<str>) -> u8 {
+    let .Some(wanted) = color else { return 0u8 }
+    for i in 0..5u64 { if COLORS[i] == wanted { return i.to_u8() } }
+    0u8
+}
+
+priv fn room_for(card: CardIn) -> infinitzoom.camera.Area needs { infinitzoom.stage.Stage } {
+    let w = infinitzoom.lesson.NOTE_W
+    let h = infinitzoom.lesson.NOTE_H
+    if card.url is .Some(_) { w = infinitzoom.lesson.PAGE_W; h = infinitzoom.lesson.PAGE_H }
+    if (card.needs ?? "").trim().len() > 0 { w = infinitzoom.lesson.MEDIA_W; h = infinitzoom.lesson.MEDIA_H }
+    if written(card) is .Some(made) { let room = infinitzoom.content.room(made.kind); w = room.0; h = room.1 }
+    let area = infinitzoom.camera.Area { x: 0.0, y: 0.0, w, h }
+    if card.path is .Some(path) {
+        let found = media(path) catch { _ => return area }
+        if !found.kind.keeps_shape() { return infinitzoom.camera.Area { w: found.w, h: found.h, ..area } }
+        return infinitzoom.lesson.fitted(infinitzoom.camera.Area { w: infinitzoom.lesson.MEDIA_W, h: infinitzoom.lesson.MEDIA_W, ..area }, found.w, found.h)
+    }
+    area
+}
+
+priv fn make(mut a: infinitzoom.app.App, who: str, card: CardIn) -> u64 needs { std.sys.Fs, infinitzoom.stage.Stage } {
+    let area = room_for(card)
+    let title = card.title ?? ""
+    let id = if card.url is .Some(typed) {
+        let url = web_address(typed) ?? typed
+        a.board.add(.Website, area, if title.is_empty() { infinitzoom.link.site_name(url) } else { title }, url)
+    } else if written(card) is .Some(made) {
+        let new = a.board.add(made.kind, area, title, made.body)
+        a.dress_written(new, made, "")
+        new
+    } else {
+        a.board.add(.Note, area, "", infinitzoom.lesson.note_body(title, card.text ?? ""))
+    }
+    dress(mut a, id, card)
+    if card.path is .Some(path) { send_for(mut a, who, id, path) } else { a.measure_note(id) }
+    id
+}
+
+priv fn send_for(mut a: infinitzoom.app.App, who: str, id: u64, path: str) needs { std.sys.Fs, infinitzoom.stage.Stage } {
+    let found = media(path) catch { _ => return }
+    if found.kind.is_written() {
+        if infinitzoom.app.read_written(path) is .Some(made) {
+            swap_in(mut a, id, made, a.gather_beside(path, made.kind))
+            return
+        }
+        found.kind = .Document
+    }
+    if a.board.index_of(id) is .Some(i) { a.board.items[i].needs = infinitzoom.lesson.copying(infinitzoom.link.file_name(path)) }
+    a.bring_in(path, found.kind, infinitzoom.camera.Area { x: 0.0, y: 0.0, w: found.w, h: found.h }, false, .Some(id), who)
+}
+
+priv fn dress(mut a: infinitzoom.app.App, id: u64, card: CardIn) {
+    let .Some(i) = a.board.index_of(id) else { return }
+    if card.needs is .Some(needs) { a.board.items[i].needs = needs.trim() }
+    if card.script is .Some(script) { a.board.items[i].script = script.clone() }
+    if card.seconds is .Some(seconds) { a.board.items[i].seconds = seconds }
+    if card.color is .Some(_) { a.board.items[i].tint = tint(card.color) }
+    if card.reveal is .Some(reveal) { a.board.items[i].reveal = reveal }
+    if card.clip_start is .Some(at) { a.board.items[i].starts = at }
+    if card.clip_end is .Some(at) { a.board.items[i].ends = at }
+}
+
+priv fn show_change(mut a: infinitzoom.app.App) needs { infinitzoom.stage.Stage } {
+    a.touch()
+    a.place_natives()
+    a.show_whole()
+}
+
+priv fn count(n: u64) -> str { if n == 1 { "1 card" } else { "$n cards" } }
+
+priv fn make_section(mut a: infinitzoom.app.App, who: str, section: SectionIn) -> infinitzoom.lesson.Group needs { std.sys.Fs, infinitzoom.stage.Stage } {
+    let id = a.board.add(.Section, infinitzoom.camera.Area { x: 0.0, y: 0.0, w: 640.0, h: 420.0 }, section.title, "")
+    if section.color is .Some(_) { if a.board.index_of(id) is .Some(i) { a.board.items[i].tint = tint(section.color) } }
+    let cards: Vec<u64> = []
+    for card in section.cards { cards.push(make(mut a, who, card)) }
+    infinitzoom.lesson.Group { section: .Some(id), cards }
+}
+
+priv fn create_lesson(mut a: infinitzoom.app.App, who: str, args: Args, sections: Vec<SectionIn>) -> str needs { std.sys.Fs, infinitzoom.stage.Stage } fails { Refused } {
+    not_on_air(a)?
+    if args.name.trim().is_empty() { fail Refused { why: "Give the lesson a name." } }
+    for i in 0..sections.len() { check_all(sections[i].cards, "sections[$i].cards")? }
+    a.new_board()
+    a.board.name = args.name.trim()
+    a.board.goal = (args.goal ?? "").trim()
+    a.name_field.set(a.board.name)
+    a.goal_field.set(a.board.goal)
+    let plan: Vec<infinitzoom.lesson.Group> = []
+    let made: Vec<u64> = []
+    for i in 0..sections.len() {
+        plan.push(make_section(mut a, who, sections[i]))
+    }
+    infinitzoom.lesson.arrange(mut a.board, plan, 0.0, 0.0)
+    for item in a.board.items { made.push(item.id) }
+    a.touch()
+    a.save_now()
+    a.boards = infinitzoom.library.entries(a.root)
+    a.overview()
+    remember(mut a, "$who planned ${a.board.name}")
+    a.tell("$who planned ${a.board.name}.")
+    done(a, "Created ${a.board.name} with ${sections.len()} section${if sections.len() == 1 { "" } else { "s" }}. Call look to check it.", made)
+}
+
+priv fn add_section(mut a: infinitzoom.app.App, who: str, section: SectionIn) -> str needs { std.sys.Fs, infinitzoom.stage.Stage } fails { Refused } {
+    check_all(section.cards, "cards")?
+    a.checkpoint_for(who)
+    let corner = infinitzoom.lesson.below_everything(a.board)
+    let group = make_section(mut a, who, section)
+    let ids: Vec<u64> = [group.section ?? 0]
+    for id in group.cards { ids.push(id) }
+    let order: Vec<u64> = []
+    for item in a.board.items { order.push(item.id) }
+    let plan: Vec<infinitzoom.lesson.Group> = [move group]
+    infinitzoom.lesson.arrange(mut a.board, plan, corner.0, corner.1)
+    infinitzoom.lesson.put_in_order(mut a.board, order)
+    show_change(mut a)
+    announce(mut a, who, "added the section ${section.title}")
+    done(a, "Added the section.", ids)
+}
+
+priv fn add_cards(mut a: infinitzoom.app.App, who: str, args: Args, cards: Vec<CardIn>) -> str needs { std.sys.Fs, infinitzoom.stage.Stage } fails { Refused } {
+    if cards.is_empty() { fail Refused { why: "Send at least one card." } }
+    check_all(cards, "cards")?
+    let after: Option<u64> = if args.after.is_empty() { .None } else { .Some(find(a.board, args.after)?) }
+    let section: Option<u64> = if !args.section.is_empty() { .Some(find_section(a.board, args.section)?) } else if after is .Some(id) { home_of(a.board, id) } else { .None }
+    a.checkpoint_for(who)
+    let corner = infinitzoom.lesson.below_everything(a.board)
+    let last: Option<u64> = if after is .Some(_) { after } else if section is .Some(id) { .Some(infinitzoom.lesson.last_in_section(a.board, id)) } else { .None }
+    let ids: Vec<u64> = []
+    for card in cards { ids.push(make(mut a, who, card)) }
+    if section is .Some(id) {
+        infinitzoom.lesson.put_in_section(mut a.board, id, ids)
+    } else {
+        let _ = infinitzoom.lesson.lay_rows(mut a.board, ids.view_of(), corner.0, corner.1)
+    }
+    if last is .Some(_) { infinitzoom.lesson.put_after(mut a.board, ids, last) }
+    show_change(mut a)
+    announce(mut a, who, "added ${count(ids.len())}")
+    done(a, "Added ${count(ids.len())}.", ids)
+}
+
+priv fn home_of(b: infinitzoom.board.Board, id: u64) -> Option<u64> {
+    if b.item(id) is .Some(item) { if item.kind is .Section { return .Some(id) } }
+    infinitzoom.lesson.section_of(b, id)
+}
+
+priv fn update_card(mut a: infinitzoom.app.App, who: str, args: Args, card: CardIn) -> str needs { std.sys.Fs, infinitzoom.stage.Stage } fails { Refused } {
+    let id = find(a.board, args.card)?
+    not_typing(a, id)?
+    check(card, "The card")?
+    let .Some(i) = a.board.index_of(id) else { fail Refused { why: "That card is gone." } }
+    let kind = a.board.items[i].kind
+    let source = written(card)
+    let swaps = card.url is .Some(_) || card.path is .Some(_) || source is .Some(_)
+    if kind is .Section && (swaps || card.text is .Some(_) || card.needs is .Some(_)) { fail Refused { why: "A section takes title, color, script and seconds." } }
+    if card.text is .Some(_) && (swaps || !(kind is .Note)) { fail Refused { why: "Only notes have text. Send html, code or markdown to change what those cards show, and put spoken words in script." } }
+    if card.language is .Some(_) && !(kind is .Code) && card.code is .None { fail Refused { why: "Only code cards have a language." } }
+    a.checkpoint_for(who)
+    if kind is .Note && !swaps {
+        let parts = infinitzoom.lesson.note_parts(a.board.items[i].body)
+        a.board.items[i].body = infinitzoom.lesson.note_body(card.title ?? parts.0, card.text ?? parts.1)
+        a.measure_note(id)
+    }
+    if card.url is .Some(typed) {
+        let url = web_address(typed)?
+        a.fill_card(id, .Website, url, infinitzoom.link.site_name(url), infinitzoom.camera.Area { x: 0.0, y: 0.0, w: 0.0, h: 0.0 })
+    }
+    if source is .Some(made) { swap_in(mut a, id, made, a.board.items[i].folder.clone()) }
+    if infinitzoom.content.language_named(card.language ?? "") is .Some(at) { a.board.items[i].language = infinitzoom.content.languages()[at].id.clone(); a.forget_outcome(id) }
+    if card.title is .Some(title) && !(a.board.items[i].kind is .Note) { a.board.items[i].title = title.clone() }
+    dress(mut a, id, card)
+    a.render_card(id)
+    if card.path is .Some(path) { send_for(mut a, who, id, path) }
+    if a.selected == .Some(id) { a.sync_title(); a.sync_script() }
+    a.touch()
+    announce(mut a, who, "changed ${a.board.items[i].heading()}")
+    done(a, "Changed the card.", [id])
+}
+
+priv fn place_of(b: infinitzoom.board.Board, moved: Vec<u64>) -> str {
+    let i = b.index_of(moved[0]) ?? 0
+    let home = if infinitzoom.lesson.section_of(b, moved[0]) is .Some(id) { if b.item(id) is .Some(section) { " in the section '${section.heading()}'" } else { "" } } else { "" }
+    let from = if i == 0 { "It now comes first" } else { "It now comes after '${b.items[i - 1].heading()}'" }
+    let end = i + moved.len()
+    let next = if end < b.items.len() { " and before '${b.items[end].heading()}'" } else { " and is the last card" }
+    "$from$next$home."
+}
+
+priv fn move_card(mut a: infinitzoom.app.App, who: str, args: Args) -> str needs { infinitzoom.stage.Stage } fails { Refused } {
+    let id = find(a.board, args.card)?
+    if args.after.is_empty() && args.section.is_empty() { fail Refused { why: "Say where it goes with after, section or both." } }
+    let first = args.after == "start"
+    let after: Option<u64> = if args.after.is_empty() || first { .None } else { .Some(find(a.board, args.after)?) }
+    if after == .Some(id) { fail Refused { why: "A card can't follow itself." } }
+    let is_section = if a.board.item(id) is .Some(item) { item.kind is .Section } else { false }
+    if is_section && !args.section.is_empty() { fail Refused { why: "A section can't go inside another section." } }
+    let section: Option<u64> = if !args.section.is_empty() { .Some(find_section(a.board, args.section)?) } else if after is .Some(known) && !is_section { home_of(a.board, known) } else { .None }
+    a.checkpoint_for(who)
+    let moved: Vec<u64> = if is_section { in_order(a.board, a.board.carried_by(id)) } else { [id] }
+    if section is .Some(home) {
+        let last = infinitzoom.lesson.last_in_section(a.board, home)
+        if infinitzoom.lesson.section_of(a.board, id) != section { infinitzoom.lesson.put_in_section(mut a.board, home, moved) }
+        infinitzoom.lesson.put_after(mut a.board, moved, if after is .Some(_) { after } else if last == id { .Some(home) } else { .Some(last) })
+    } else {
+        infinitzoom.lesson.put_after(mut a.board, moved, after)
+    }
+    show_change(mut a)
+    announce(mut a, who, "moved a card")
+    done(a, "Moved it. ${place_of(a.board, moved)} Call tidy_board to lay the board out in the new order and close any gap.", moved)
+}
+
+priv fn in_order(b: infinitzoom.board.Board, ids: Vec<u64>) -> Vec<u64> {
+    let sorted: Vec<u64> = []
+    for item in b.items { if ids.contains(item.id) { sorted.push(item.id) } }
+    sorted
+}
+
+priv fn remove_cards(mut a: infinitzoom.app.App, who: str, wanted: Vec<str>) -> str needs { infinitzoom.stage.Stage } fails { Refused } {
+    if wanted.is_empty() { fail Refused { why: "Say which cards to remove." } }
+    let ids: Vec<u64> = []
+    for one in wanted {
+        let id = find(a.board, one)?
+        not_typing(a, id)?
+        if !ids.contains(id) { ids.push(id) }
+    }
+    if !(a.tape is .Idle) && ids.contains(a.focus ?? 0) { fail Refused { why: "That card is on screen in a running recording." } }
+    a.checkpoint_for(who)
+    for id in ids { a.forget_item(id); let _ = a.board.remove(id) }
+    show_change(mut a)
+    announce(mut a, who, "removed ${count(ids.len())}")
+    done(a, "Removed ${count(ids.len())}. Call undo to bring them back.", [])
+}
+
+priv fn update_board(mut a: infinitzoom.app.App, who: str, args: Args) -> str fails { Refused } {
+    if args.name.trim().is_empty() && args.goal is .None { fail Refused { why: "Send a name, a goal or both." } }
+    a.checkpoint_for(who)
+    if !args.name.trim().is_empty() {
+        a.board.name = args.name.trim()
+        a.name_field.set(a.board.name)
+        for entry in mut a.boards { if entry.id == a.board_id { entry.name = a.board.name.clone() } }
+    }
+    if args.goal is .Some(goal) { a.board.goal = goal.trim(); a.goal_field.set(a.board.goal) }
+    a.touch()
+    announce(mut a, who, "changed the board's details")
+    done(a, "Changed the board.", [])
+}
+
+priv fn tidy_board(mut a: infinitzoom.app.App, who: str) -> str needs { infinitzoom.stage.Stage } fails { Refused } {
+    let .Some(all) = a.board.extent() else { fail Refused { why: "The board is empty." } }
+    a.checkpoint_for(who)
+    infinitzoom.lesson.arrange(mut a.board, infinitzoom.lesson.groups(a.board), all.x, all.y)
+    show_change(mut a)
+    announce(mut a, who, "tidied the board")
+    done(a, "Laid out the board in running order.", [])
+}
+
+priv fn listed(b: infinitzoom.board.Board, ids: Vec<u64>, verb: str) -> str {
+    if ids.is_empty() { return "" }
+    let titles: Vec<str> = []
+    for named in names(b, ids) { titles.push("'${named.title}'") }
+    " ${std.text.join(titles, ", ")} $verb."
+}
+
+priv fn difference(before: infinitzoom.board.Board, now: infinitzoom.board.Board) -> str {
+    let gone: Vec<u64> = []
+    let returned: Vec<u64> = []
+    let edited: Vec<u64> = []
+    for item in before.items { if now.index_of(item.id) is .None { gone.push(item.id) } }
+    for item in now.items {
+        let .Some(old) = before.item(item.id) else { returned.push(item.id); continue }
+        let same = old.body == item.body && old.title == item.title && old.script == item.script && old.needs == item.needs && old.seconds == item.seconds && old.reveal == item.reveal && old.tint == item.tint
+        if !same { edited.push(item.id) }
+    }
+    let words = "${listed(before, gone, "removed")}${listed(now, returned, "brought back")}${listed(now, edited, "changed back")}"
+    if words.is_empty() { " The order, layout or board details are back as they were." } else { words }
+}
+
+priv fn undo(mut a: infinitzoom.app.App, who: str) -> str needs { infinitzoom.stage.Stage } fails { Refused } {
+    if a.history.last_by() != who { fail Refused { why: "The last change on this board wasn't yours, so it stays. The person can undo it with ${infinitzoom.host.worded("Cmd Z")}." } }
+    if a.editing is .Some(_) || a.source is .Some(_) { fail Refused { why: "The person is typing in a card right now. Try again when they're done." } }
+    let before = a.board.clone()
+    let _ = a.travel(true)
+    remember(mut a, "$who took back a change")
+    done(a, "Took back your last change.${difference(before, a.board)}", [])
+}
+
+priv fn open_board(mut a: infinitzoom.app.App, who: str, args: Args) -> str needs { std.sys.Fs, infinitzoom.stage.Stage } fails { Refused } {
+    let entry = find_board(a, args.board)?
+    if entry.id != a.board_id {
+        not_on_air(a)?
+        a.open_board(entry.id)
+        if entry.id != a.board_id { fail Refused { why: "That board couldn't be opened. Its files may be damaged." } }
+        remember(mut a, "$who opened ${entry.name}")
+    }
+    std.json.encode(infinitzoom.lesson.view(a.board_id, a.board))
+}
+
+priv fn where_to(a: infinitzoom.app.App) -> str {
+    let .Some(id) = a.heading_to() else { return "Showing the whole board." }
+    let .Some(item) = a.board.item(id) else { return "Showing the whole board." }
+    let kind = if item.kind is .Section { "section" } else { "card" }
+    let bullets = if a.bullets_open(id) is .Some(count) { ", with ${count.0} of ${count.1} bullets showing" } else { "" }
+    "On ${item.heading()} ($kind $id)$bullets."
+}
+
+priv fn go_to(mut a: infinitzoom.app.App, args: Args) -> str needs { infinitzoom.stage.Stage } fails { Refused } {
+    if args.card.is_empty() == args.step.is_empty() { fail Refused { why: "Send either card or step." } }
+    if a.editing is .Some(_) || a.source is .Some(_) { fail Refused { why: "The person is typing in a card right now. Try again when they're done." } }
+    if !args.card.is_empty() {
+        let id = find(a.board, args.card)?
+        a.fly_to(id)
+        return where_to(a)
+    }
+    match args.step {
+        "next" => a.step(true)
+        "previous" => a.step(false)
+        _ => a.overview()
+    }
+    where_to(a)
+}
+
+priv fn play_video(mut a: infinitzoom.app.App, args: Args) -> str needs { infinitzoom.stage.Stage } fails { Refused } {
+    let .Some(p) = a.playing else { fail Refused { why: "No video is on screen. Call go_to with a video card first." } }
+    if args.playing is .None && args.at is .None { fail Refused { why: "Send playing, at or both." } }
+    if args.at is .Some(at) { infinitzoom.stage.Stage.video_seek(p.item, at) }
+    if args.playing is .Some(on) { if on != p.running { a.toggle_play() } }
+    "Done."
+}
+
+priv fn control_recording(mut a: infinitzoom.app.App, args: Args) -> str needs { infinitzoom.stage.Stage } fails { Refused } {
+    if a.tape is .Idle { fail Refused { why: "Nothing is recording. Call start_recording to ask the person." } }
+    if args.action == "stop" { infinitzoom.stage.Stage.record_stop(); return "Saving the video. Call get_recording in a few seconds." }
+    if a.tape is .Starting { fail Refused { why: "The recording is still starting. Try again in a few seconds." } }
+    match args.action {
+        "pause" => { if a.tape is .Paused { fail Refused { why: "It's already paused." } }; a.pause_recording(); "Paused." }
+        "resume" => { if a.tape is .Rolling { fail Refused { why: "It's already recording." } }; a.pause_recording(); "Recording again after a count of three." }
+        _ => { a.retake(); "Threw away the current card's take. Recording it again after a count of three." }
+    }
+}
+
+priv fn put_question(mut a: infinitzoom.app.App, token: u64, who: str, text: str, move wish: infinitzoom.app.Wish) needs { infinitzoom.stage.Stage } fails { Refused } {
+    if a.question is .Some(_) { fail Refused { why: "Another question is still waiting for the person." } }
+    a.question = .Some(infinitzoom.app.Question { token, who: who.clone(), text: text.clone(), wish, until_ns: a.now_ns + ANSWER_NS })
+    a.changed = true
+    infinitzoom.stage.Stage.attention()
+}
+
+priv fn ask_record(mut a: infinitzoom.app.App, token: u64, who: str, args: Args) needs { infinitzoom.stage.Stage } fails { Refused } {
+    if !(a.tape is .Idle) { fail Refused { why: "A recording is already running." } }
+    if a.board.items.is_empty() { fail Refused { why: "The board is empty, so there is nothing to record." } }
+    let camera = args.camera ?? !(a.face is .Off)
+    let microphone = args.microphone ?? a.microphone
+    let whole = args.whole_screen ?? a.whole_screen
+    let what = if whole { "your whole screen" } else { "this lesson" }
+    let using = if camera && microphone { "with your camera and microphone" } else if camera { "with your camera, without your voice" } else if microphone { "with your microphone" } else { "without camera or microphone" }
+    put_question(mut a, token, who, "$who wants to record $what $using.", .Record { camera: .Some(camera), microphone: .Some(microphone), whole_screen: .Some(whole) })?
+}
+
+priv fn ask_delete(mut a: infinitzoom.app.App, token: u64, who: str, args: Args) needs { infinitzoom.stage.Stage } fails { Refused } {
+    let entry = find_board(a, args.board)?
+    if entry.id == a.board_id { fail Refused { why: "The open board can't be deleted. Open another board first." } }
+    put_question(mut a, token, who, "$who wants to move the board ${entry.name} to ${infinitzoom.host.worded("the Trash")}.", .Delete { board: entry.id.clone() })?
+}
+
+pub fn decided(mut a: infinitzoom.app.App, q: infinitzoom.app.Question, yes: bool) needs { std.sys.Fs, infinitzoom.stage.Stage } {
+    let tool = if q.wish is .Delete { .. } { "delete_board" } else { "start_recording" }
+    if !yes {
+        finish(mut a, q.token, q.who, tool, false, "The person didn't allow it. Don't ask again unless they bring it up.")
+        return
+    }
+    match q.wish {
+        .Record { camera, microphone, whole_screen } => {
+            if !(a.tape is .Idle) { finish(mut a, q.token, q.who, tool, false, "A recording is already running."); return }
+            a.microphone = microphone ?? a.microphone
+            a.whole_screen = whole_screen ?? a.whole_screen
+            if camera == .Some(true) && a.face is .Off { a.wake_face() }
+            if camera == .Some(false) && !(a.face is .Off) { a.show_face(.Off) }
+            a.start_recording()
+            remember(mut a, "${q.who} started a recording")
+            finish(mut a, q.token, q.who, tool, true, "The person said yes. Recording starts after a count of three. Use go_to with step next to move on and control_recording to stop.")
+        }
+        .Delete { board } => {
+            a.delete_board(board)
+            let gone = true
+            for entry in a.boards { if entry.id == board { gone = false } }
+            if gone { remember(mut a, "${q.who} moved a board to ${infinitzoom.host.worded("the Trash")}") }
+            finish(mut a, q.token, q.who, tool, gone, if gone { infinitzoom.host.worded("The board is in the Trash.") } else { infinitzoom.host.worded("The board couldn't be moved to the Trash.") })
+        }
+    }
+}

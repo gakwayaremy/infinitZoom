@@ -1,0 +1,113 @@
+namespace infinitzoom.content_tests
+
+priv fn kind_of(text: str) -> Option<infinitzoom.board.Kind> { if infinitzoom.content.pasted(text) is .Some(w) { .Some(w.kind) } else { .None } }
+priv fn tongue(text: str) -> str { if infinitzoom.content.pasted(text) is .Some(w) { w.language.clone() } else { "none" } }
+
+test "pasted text becomes the card a person expects" {
+    assert kind_of("<!DOCTYPE html><html><body>Hi</body></html>") == .Some(.Html)
+    assert kind_of("<div class='a'>\n<b>Hi</b></div>") == .Some(.Html)
+    assert kind_of("<svg viewBox='0 0 1 1'><path d=''/></svg>") == .Some(.Html)
+    assert kind_of("```html\n<p>Hi</p>\n```") == .Some(.Html)
+    assert kind_of("# Plan\n\n| A | B |\n|---|---|\n| 1 | 2 |") == .Some(.Markdown)
+    assert kind_of("# One\ntext\n## Two\ntext") == .Some(.Markdown)
+    assert tongue("```py\nprint(1)\n```") == "python"
+    assert tongue("def go():\n    return 1\n") == "python"
+    assert tongue("const a = 1;\nconsole.log(a);") == "javascript"
+    assert tongue("{\n  \"a\": 1\n}") == "json"
+    for plain in ["Remember to smile.", "Groceries\n- milk\n- eggs", "I <3 this\nand that", "<3", "Dear Sam,\nthanks; see you.", "", "# Only a heading\nand words"] { assert kind_of(plain) is .None }
+}
+
+test "files are read by what they hold" {
+    assert infinitzoom.link.kind_of_file("/a/Page.HTML") == .Some(.Html)
+    assert infinitzoom.link.kind_of_file("/a/notes.md") == .Some(.Markdown)
+    assert infinitzoom.link.kind_of_file("/a/main.rs") == .Some(.Code)
+    assert infinitzoom.link.kind_of_file("/a/app.exe") is .None
+    assert infinitzoom.link.kind_of_file("/a/text") is .None
+    assert infinitzoom.link.read("docs.rs") == .Page("https://docs.rs")
+    assert infinitzoom.link.read("index.html") is .Words(_)
+    let .Some(code) = infinitzoom.content.from_file("/a/main.rs", "fn main() {}") else { assert false; return }
+    assert code.title == "main.rs" && code.language == "rust"
+    let .Some(table) = infinitzoom.content.from_file("/a/sales.csv", "Name,Sum\r\n\"Doe, J\",12\n\"a \"\"b\"\"\",3|4\n") else { assert false; return }
+    assert table.body == "| Name | Sum |\n|---|---:|\n| Doe, J | 12 |\n| a \"b\" | 3\\|4 |"
+}
+
+test "code keeps every character and marks what it knows" {
+    let code = "fn go(a: &str) -> u8 { // hé <b>\n  let s = \"x\\\"y\"; 'a 12.5 }"
+    let html = infinitzoom.content.colored(code, "rust")
+    assert html.contains("<i class=k>fn</i>") && html.contains("<i class=f>go</i>") && html.contains("<i class=n>12.5</i>")
+    assert html.contains("<i class=c>// hé &lt;b&gt;</i>") && html.contains("<i class=s>&quot;x\\&quot;y&quot;</i>")
+    assert !html.contains("<b>")
+    for language in infinitzoom.content.languages() {
+        let shown = infinitzoom.content.colored(code, language.id)
+        for class in ["k", "s", "n", "f", "t", "a", "c"] { shown = shown.replace("<i class=$class>", "") }
+        assert shown.replace("</i>", "") == infinitzoom.content.escaped(code)
+    }
+    assert infinitzoom.content.colored("\"open", "javascript") == "&quot;open"
+    assert infinitzoom.content.colored("`open é", "javascript").contains("open é")
+    assert infinitzoom.content.colored("\"\"\"doc\nmore", "python").contains("<i class=s>")
+}
+
+test "markdown renders its parts and never runs raw html" {
+    assert infinitzoom.content.rendered("# Hi *you*") == "<h1>Hi <em>you</em></h1>"
+    assert infinitzoom.content.rendered("a **b** `c<d` ~~e~~") == "<p>a <b>b</b> <code>c&lt;d</code> <s>e</s></p>"
+    assert infinitzoom.content.rendered("- a\n  - b\n- c\n1. d") == "<ul><li>a<ul><li>b</li></ul></li><li>c</li></ul><ol><li>d</li></ol>"
+    assert infinitzoom.content.rendered("| A | B |\n|:-:|--:|\n| 1 |") == "<table><thead><tr><th class=mid>A</th><th class=end>B</th></tr></thead><tbody><tr><td class=mid>1</td><td class=end></td></tr></tbody></table>"
+    assert infinitzoom.content.rendered("<script>x</script>") == "<p>&lt;script&gt;x&lt;/script&gt;</p>"
+    assert infinitzoom.content.rendered("[ok](https://a.b) ![p](cat.png)") == "<p><a href=\"https://a.b\">ok</a> <img alt=\"p\" src=\"cat.png\"></p>"
+    assert !infinitzoom.content.rendered("[no](javascript:alert)").contains("<a")
+    assert infinitzoom.content.rendered("> wise\n> words") == "<blockquote><p>wise<br>words</p></blockquote>"
+    assert infinitzoom.content.rendered("snake_case_name * 2") == "<p>snake_case_name * 2</p>"
+    assert infinitzoom.content.rendered("```\nopen").contains("<pre>open</pre>")
+}
+
+test "any text at all renders without breaking" (seed: u64, mut t: std.Tape) {
+    let bits: [str; 20] = ["*", "**", "`", "```", "\n", "|", "|---|", "[", "](", ")", "\\", "é", "☕", "- ", "1. ", "> ", "# ", "\"", "'", "<b"]
+    let text = ""
+    for _n in 0..60u64 { text.push(bits[t.pick(20)]) }
+    let _ = infinitzoom.content.rendered(text)
+    let _ = infinitzoom.content.pasted(text)
+    let _ = infinitzoom.content.table_from(text, '|')
+    let _ = infinitzoom.content.derived_title(.Html, text)
+    let _ = infinitzoom.content.derived_title(.Markdown, text)
+    for language in infinitzoom.content.languages() { let _ = infinitzoom.content.colored(text, language.id) }
+}
+
+priv fn card(kind: infinitzoom.board.Kind, body: str) -> infinitzoom.board.Item {
+    infinitzoom.board.Item { id: 1, kind, body: body.clone(), language: "python", area: infinitzoom.camera.Area { x: 0.0, y: 0.0, w: 1120.0, h: 630.0 } }
+}
+
+test "a full page is shown exactly as written, a fragment gets fonts" {
+    let whole = "<!doctype html><title>Big &amp; bold</title><h1>x</h1>"
+    assert infinitzoom.content.page(card(.Html, whole), .None) == whole
+    assert card(.Html, whole).heading() == "Big & bold"
+    let part = "<h1>One <i>two</i></h1><script>go()</script>"
+    assert infinitzoom.content.page(card(.Html, part), .None).ends_with(part)
+    assert card(.Html, part).heading() == "One two"
+    assert card(.Html, "").heading() == "HTML"
+    assert card(.Code, "x").heading() == "Python code"
+    assert card(.Markdown, "\n## Hello **you**\nmore").heading() == "Hello you"
+}
+
+test "short code is large and long code still fits the range" {
+    assert infinitzoom.content.letter_size("a", 1120.0, 630.0) == 40.0
+    assert infinitzoom.content.letter_size(std.text.repeat("line\n", 300), 1120.0, 630.0) == 14.0
+}
+
+test "every menu row can be read back" {
+    for menu in [infinitzoom.content.menu(), infinitzoom.content.language_menu("go")] {
+        for row in menu.split("\n") {
+            let code = std.num.parse_u64(row.split("\t")[1].clone()) ?? 0
+            assert infinitzoom.content.read(code) is .Some(_)
+            assert infinitzoom.face.read(code, 0.0) is .None
+        }
+    }
+}
+
+test "the language follows the code until a person picks one" {
+    let js = infinitzoom.content.STARTER_CODE
+    let python = "def go():\n    return 1"
+    assert infinitzoom.content.language_after("javascript", js, python) == "python"
+    assert infinitzoom.content.language_after("javascript", "", python) == "python"
+    assert infinitzoom.content.language_after("ruby", python, "def go():\n    return 2") == "ruby"
+    assert infinitzoom.content.language_after("javascript", js, "") == "javascript"
+}

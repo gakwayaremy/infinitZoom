@@ -1,0 +1,60 @@
+namespace infinitzoom.host_tests
+
+test "each system keeps boards where its apps belong" {
+    assert infinitzoom.host.boards(.MacOs, "/Users/ana", "") == "/Users/ana/Library/Application Support/infinitZoom/boards"
+    assert infinitzoom.host.boards(.Linux, "/home/ana", "") == "/home/ana/.local/share/infinitZoom/boards"
+    assert infinitzoom.host.boards(.Linux, "/home/ana", "/data") == "/data/infinitZoom/boards"
+    assert infinitzoom.host.boards(.Linux, "/home/ana", "relative") == "/home/ana/.local/share/infinitZoom/boards"
+    assert infinitzoom.host.boards(.Windows, "C:/Users/ana", "C:/Users/ana/AppData/Roaming").contains("AppData/Roaming")
+}
+
+test "words name the system they are read on" {
+    let said = "Moved it to the Trash. Cmd Z takes it back on this Mac."
+    assert infinitzoom.host.worded_for(.MacOs, said) == said
+    assert infinitzoom.host.worded_for(.Linux, said) == "Moved it to the Trash. Ctrl Z takes it back on this computer."
+    assert infinitzoom.host.worded_for(.Windows, said) == "Moved it to the Recycle Bin. Ctrl Z takes it back on this computer."
+    for text in [infinitzoom.tools.CATALOG, infinitzoom.tools.GUIDE] {
+        let elsewhere = infinitzoom.host.worded_for(.Windows, text)
+        assert !elsewhere.contains("Mac") && !elsewhere.contains("Cmd ") && !elsewhere.contains("Trash")
+    }
+}
+
+test "a full path is judged by the system's own rules" {
+    assert infinitzoom.host.is_full_path(.Linux, "/a/b.png")
+    assert !infinitzoom.host.is_full_path(.Linux, "a/b.png")
+    assert infinitzoom.host.is_full_path(.Windows, "C:\\a\\b.png")
+    assert infinitzoom.host.is_full_path(.Windows, "d:/a/b.png")
+    assert infinitzoom.host.is_full_path(.Windows, "\\\\server\\share\\b.png")
+    assert !infinitzoom.host.is_full_path(.Windows, "/a/b.png")
+    assert !infinitzoom.host.is_full_path(.Windows, "C:")
+}
+
+test "every language runs on every system" {
+    for language in infinitzoom.content.languages() {
+        if infinitzoom.runner.recipe_on(.MacOs, language.id, "") is .None { continue }
+        for on in [std.os.Os.Linux, std.os.Os.Windows] {
+            let .Some(recipe) = infinitzoom.runner.recipe_on(on, language.id, "") else { assert false; continue }
+            assert recipe.script.contains("213")
+            assert !recipe.script.contains("/System/")
+            if on is .Windows { assert !recipe.script.contains("\n") }
+        }
+    }
+}
+
+test "controls a system can't honor are left out" {
+    let look = infinitzoom.face.Settings { blur: 0.5 }
+    assert infinitzoom.face.menu_on(.MacOs, look, .Circle, false).contains("Blur background")
+    assert infinitzoom.face.panel_on(.MacOs, look, .Circle).contains("Blur background")
+    for on in [std.os.Os.Linux, std.os.Os.Windows] {
+        assert !infinitzoom.face.menu_on(on, look, .Circle, false).contains("Blur background")
+        assert !infinitzoom.face.panel_on(on, look, .Circle).contains("Blur background")
+    }
+}
+
+test "only text past the Latin, Greek and Cyrillic ranges is painted as a picture on Linux" {
+    assert !infinitzoom.host.is_beyond_latin("Plain words, Größe, Привет, 5 → 6 • “quoted”")
+    assert infinitzoom.host.is_beyond_latin("漢字")
+    assert infinitzoom.host.is_beyond_latin("שלום")
+    assert !infinitzoom.host.draws_every_script(.Linux)
+    assert infinitzoom.host.draws_every_script(.Windows)
+}

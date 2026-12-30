@@ -1,0 +1,717 @@
+namespace infinitzoom.content
+
+pub const LARGEST_SOURCE: u64 = 524288
+pub const CODE_PAPERS: [u32; 5] = [0x2A2A2A, 0x272822, 0x0D1117, 0xF6F8FA, 0xFFFFFF]
+priv const CODE_THEMES: [str; 5] = [
+    "--bg:#2A2A2A;--ink:#E0E0E0;--dim:#9C9C9C;--k:#569CD6;--s:#CE9178;--n:#B5CEA8;--f:#DCDCAA;--t:#4EC9B0;--a:#9CDCFE",
+    "--bg:#272822;--ink:#F8F8F2;--dim:#9A967F;--k:#FF5C93;--s:#E6DB74;--n:#AE81FF;--f:#A6E22E;--t:#66D9EF;--a:#FD971F",
+    "--bg:#0D1117;--ink:#E6EDF3;--dim:#8B949E;--k:#FF7B72;--s:#A5D6FF;--n:#79C0FF;--f:#D2A8FF;--t:#FFA657;--a:#7EE787",
+    "--bg:#F6F8FA;--ink:#1F2328;--dim:#59636E;--k:#CF222E;--s:#0A3069;--n:#0550AE;--f:#8250DF;--t:#953800;--a:#116329",
+    "--bg:#FFFFFF;--ink:#1E1E1E;--dim:#6B6B6B;--k:#0000FF;--s:#A31515;--n:#087350;--f:#795E26;--t:#1F6F87;--a:#001080",
+]
+priv const WRITE_CODES: u64 = 80
+priv const LANGUAGE_CODES: u64 = 100
+priv const LETTER_SHAPE: f64 = 0.602
+priv const TITLE_SEARCH: u64 = 4096
+
+pub const STARTER_HTML: str = r#"<style>
+  body { height: 100vh; display: grid; place-items: center; margin: 0;
+         color: #1A1A1A; background: #FFFFFF; }
+  main { text-align: center; }
+  h1 { font: 600 88px "Playfair Display", serif; margin: 0; animation: rise .9s both; }
+  p { font-size: 28px; color: #5C5C5C; animation: rise .9s .25s both; }
+  @keyframes rise { from { opacity: 0; transform: translateY(40px); } }
+</style>
+<main>
+  <h1>Your big idea</h1>
+  <p>Change this HTML and watch the card follow.</p>
+</main>
+"#
+pub const STARTER_CODE: str = "function greet(name) {\n  return `Hello, $${name}!`;\n}\n\nconsole.log(greet(\"world\"));\n"
+pub const STARTER_MARKDOWN: str = "# A clear heading\n\nWrite with **bold**, *italic* and `code`.\n\n- First point\n- Second point\n\n> A line worth remembering.\n"
+pub const STARTER_TABLE: str = "# Compare\n\n| Option | Price | Best for |\n|---|---:|---|\n| Starter | 10 | Trying it out |\n| Pro | 25 | Daily work |\n"
+
+pub struct Language { pub id: str, pub label: str, pub ends: str, pub line: str, pub open: str, pub close: str, pub words: str }
+
+@derive(Eq, Show)
+pub struct Written { pub kind: infinitzoom.board.Kind, pub body: str, pub language: str = "", pub title: str = "" }
+
+@derive(Eq, Show)
+pub enum Choice { Write(infinitzoom.board.Kind), Table, Speak(u64) }
+
+priv const JS: str = "async await break case catch class const continue default delete do else export extends false finally for from function if import in instanceof let new null of return static super switch this throw true try typeof undefined var void while yield interface type enum implements private public protected readonly as declare namespace"
+priv const C_WORDS: str = "auto bool break case catch char class const constexpr continue default delete do double else enum extern false float for goto if inline int long namespace new nullptr NULL override private protected public return short signed sizeof static struct switch template this throw true try typedef typename union unsigned using virtual void volatile while"
+
+priv fn spoken(id: str, label: str, ends: str, line: str, open: str, close: str, words: str) -> Language {
+    Language { id: id.clone(), label: label.clone(), ends: " $ends ", line: line.clone(), open: open.clone(), close: close.clone(), words: " $words " }
+}
+
+pub fn languages() -> Vec<Language> {
+    [
+        spoken("text", "Plain text", "log conf ini", "", "", "", ""),
+        spoken("javascript", "JavaScript", "js mjs cjs jsx", "//", "/*", "*/", JS),
+        spoken("typescript", "TypeScript", "ts tsx mts", "//", "/*", "*/", JS),
+        spoken("python", "Python", "py", "#", "", "", "False None True and as assert async await break class continue def del elif else except finally for from global if import in is lambda match nonlocal not or pass raise return self try while with yield case"),
+        spoken("html", "HTML", "svelte vue", "", "<!--", "-->", ""),
+        spoken("css", "CSS", "css scss less", "", "/*", "*/", "important media keyframes supports import from to"),
+        spoken("json", "JSON", "json jsonc", "", "", "", "true false null"),
+        spoken("yaml", "YAML", "yaml yml toml", "#", "", "", "true false null yes no"),
+        spoken("shell", "Shell", "sh bash zsh fish", "#", "", "", "if then else elif fi for in do done while case esac function return export local echo cd exit set source sudo"),
+        spoken("sql", "SQL", "sql", "--", "/*", "*/", "select from where insert into values update set delete create table drop alter add join left right inner outer full on group by order having limit offset as and or not null is in like between distinct union all primary key foreign references index view with case when then else end count sum avg min max asc desc SELECT FROM WHERE INSERT INTO VALUES UPDATE SET DELETE CREATE TABLE DROP ALTER ADD JOIN LEFT RIGHT INNER OUTER FULL ON GROUP BY ORDER HAVING LIMIT OFFSET AS AND OR NOT NULL IS IN LIKE BETWEEN DISTINCT UNION ALL PRIMARY KEY FOREIGN REFERENCES INDEX VIEW WITH CASE WHEN THEN ELSE END COUNT SUM AVG MIN MAX ASC DESC"),
+        spoken("swift", "Swift", "swift", "//", "/*", "*/", "actor as associatedtype async await break case catch class continue default defer do else enum extension false fileprivate final for func guard if import in init inout is lazy let mutating nil open override private protocol public return self Self some static struct super switch throw throws true try var weak where while"),
+        spoken("rust", "Rust", "rs", "//", "/*", "*/", "as async await break const continue crate dyn else enum extern false fn for if impl in let loop match mod move mut pub ref return self Self static struct super trait true type unsafe use where while"),
+        spoken("go", "Go", "go", "//", "/*", "*/", "break case chan const continue default defer else fallthrough false for func go goto if import interface map nil package range return select struct switch true type var"),
+        spoken("java", "Java", "java", "//", "/*", "*/", "abstract boolean break byte case catch char class const continue default do double else enum extends false final finally float for if implements import instanceof int interface long native new null package private protected public record return short static super switch synchronized this throw throws true try var void volatile while"),
+        spoken("kotlin", "Kotlin", "kt kts", "//", "/*", "*/", "as break by class companion continue data do else false for fun if import in interface internal is null object open override package private protected public return sealed super suspend this throw true try val var when while"),
+        spoken("c", "C and C++", "c h cc cpp hpp m mm", "//", "/*", "*/", C_WORDS),
+        spoken("csharp", "C#", "cs", "//", "/*", "*/", "abstract as async await base bool break case catch char class const continue decimal default delegate do double else enum event false finally float for foreach get if in int interface internal is lock long namespace new null object out override params private protected public readonly record ref return sealed set static string struct switch this throw true try typeof using var virtual void while yield"),
+        spoken("ruby", "Ruby", "rb", "#", "", "", "alias and begin break case class def do else elsif end ensure false for if in module next nil not or redo rescue retry return self super then true undef unless until when while yield require attr_accessor puts"),
+        spoken("php", "PHP", "php", "//", "/*", "*/", "abstract as break case catch class const continue default do echo else elseif extends false final finally fn for foreach function if implements interface match namespace new null private protected public return static switch this throw true try use var while"),
+        spoken("blood", "Blood", "blood", "", "", "", "assert break const continue defer else enum extern fail fails false fn for if in is let match move mut namespace needs priv provide pub return self service struct test true try type while"),
+    ]
+}
+
+pub fn language_named(name: str) -> Option<u64> {
+    let clean = std.text.ascii_lower_str(name.trim())
+    if clean.is_empty() || has_break(clean) { return .None }
+    let all = languages()
+    for i in 0..all.len() { if all[i].id == clean || all[i].ends.contains(" $clean ") || std.text.eq_fold(all[i].label, clean) { return .Some(i) } }
+    .None
+}
+
+priv fn has_break(text: str) -> bool { text.contains(" ") || text.contains("\n") }
+
+pub fn label_of(id: str) -> str { if language_named(id) is .Some(i) { languages()[i].label.clone() } else { "Plain text" } }
+
+pub fn extension(path: str) -> str {
+    let name = infinitzoom.link.file_name(path)
+    let stem = infinitzoom.link.without_extension(name)
+    if stem.len() + 1 >= name.len() { return "" }
+    std.text.ascii_lower_str(name[stem.len() + 1..name.len()].clone())
+}
+
+pub fn kind_of_text_file(path: str) -> Option<infinitzoom.board.Kind> {
+    let end = extension(path)
+    match end {
+        "" => .None
+        "html" => .Some(.Html)
+        "htm" => .Some(.Html)
+        "md" => .Some(.Markdown)
+        "markdown" => .Some(.Markdown)
+        "txt" => .Some(.Markdown)
+        "csv" => .Some(.Markdown)
+        "tsv" => .Some(.Markdown)
+        _ => if language_named(end) is .Some(_) { .Some(.Code) } else { .None }
+    }
+}
+
+pub fn from_file(path: str, text: str) -> Option<Written> {
+    let .Some(kind) = kind_of_text_file(path) else { return .None }
+    let name = infinitzoom.link.file_name(path)
+    let end = extension(path)
+    let body = text.replace("\r\n", "\n")
+    if end == "csv" || end == "tsv" {
+        return .Some(Written { kind, body: table_from(body, if end == "csv" { ',' } else { '\t' }), title: infinitzoom.link.without_extension(name) })
+    }
+    if kind is .Code { return .Some(Written { kind, body, language: languages()[language_named(end) ?? 0].id.clone(), title: name }) }
+    .Some(Written { kind, body, title: if derived_title(kind, text).is_empty() { infinitzoom.link.without_extension(name) } else { "" } })
+}
+
+pub fn pasted(text: str) -> Option<Written> {
+    let clean = text.trim()
+    if clean.is_empty() { return .None }
+    if is_html(clean) { return .Some(Written { kind: .Html, body: clean }) }
+    let lines = clean.replace("\r\n", "\n").split("\n")
+    if lines.len() < 2 { return .None }
+    let last = lines[lines.len() - 1].trim()
+    if lines[0].starts_with("```") && last == "```" && std.text.count(clean, "```") == 2 {
+        let word = lines[0][3..lines[0].len()].trim()
+        let inside = std.text.join(lines.slice(1, lines.len() - 2), "\n")
+        if std.text.eq_fold(word, "html") || std.text.eq_fold(word, "svg") { return .Some(Written { kind: .Html, body: inside }) }
+        let language = if language_named(word) is .Some(i) { languages()[i].id.clone() } else { guess(inside) }
+        return .Some(Written { kind: .Code, body: inside, language })
+    }
+    if is_markdown(lines) { return .Some(Written { kind: .Markdown, body: clean }) }
+    if is_code(lines) { return .Some(Written { kind: .Code, body: std.text.trim_end(text), language: guess(clean) }) }
+    .None
+}
+
+priv fn is_html(text: str) -> bool {
+    let start = std.text.ascii_lower_str(text[0..text.floor_char_boundary(std.num.min<u64>(text.len(), 200))].clone())
+    if start.starts_with("<!doctype html") || start.starts_with("<html") { return true }
+    if !start.starts_with("<") || !text.ends_with(">") || start.starts_with("<?php") { return false }
+    if start.starts_with("<!--") { return text.contains("</") }
+    let letter = start.len() > 1 && start.byte(1) >= 'a' && start.byte(1) <= 'z'
+    letter && (text.contains("</") || text.contains("/>"))
+}
+
+priv fn is_markdown(lines: Vec<str>) -> bool {
+    let heads: u64 = 0
+    let fences: u64 = 0
+    for i in 0..lines.len() {
+        if i > 0 && is_rule_row(lines[i]) && lines[i - 1].contains("|") { return true }
+        if heading_depth(lines[i]) > 1 || (i == 0 && heading_depth(lines[i]) == 1) { heads += 1 }
+        if lines[i].starts_with("```") { fences += 1 }
+    }
+    fences >= 2 || heads >= 2
+}
+
+priv fn is_code(lines: Vec<str>) -> bool {
+    let full: u64 = 0
+    let marks: u64 = 0
+    let openers: u64 = 0
+    for line in lines {
+        let clean = line.trim()
+        if clean.is_empty() { continue }
+        full += 1
+        if clean.ends_with(";") || clean.ends_with("{") || clean.ends_with("}") || clean.ends_with(");") || clean.ends_with("},") || clean.ends_with("</") { marks += 1 }
+        let opens = clean.starts_with("def ") || clean.starts_with("class ") || clean.starts_with("if ") || clean.starts_with("for ") || clean.starts_with("while ")
+        if opens && clean.ends_with(":") { openers += 1 }
+    }
+    full >= 2 && (marks * 2 >= full || openers > 0)
+}
+
+pub fn guess(code: str) -> str {
+    let clean = code.trim()
+    if (clean.starts_with("{") && clean.ends_with("}") && clean.contains("\":")) || (clean.starts_with("[") && clean.contains("{\"")) { return "json" }
+    if clean.starts_with("#!") && !clean.contains("python") { return "shell" }
+    if clean.starts_with("<?php") { return "php" }
+    if clean.starts_with("<") { return "html" }
+    let upper = std.text.ascii_lower_str(clean)
+    if upper.starts_with("select ") || upper.starts_with("create table") || upper.starts_with("insert into") { return "sql" }
+    if clean.contains("fn ") && (clean.contains("fails {") || clean.contains("needs {") || clean.contains("provide {")) { return "blood" }
+    if clean.contains("#include") || clean.contains("std::") && clean.contains("int main") { return "c" }
+    if clean.contains("fn ") && (clean.contains("let mut ") || clean.contains("println!") || clean.contains("-> ") && clean.contains("impl ")) { return "rust" }
+    if clean.contains("package main") || clean.contains("func ") && clean.contains(":= ") { return "go" }
+    if clean.contains("func ") && (clean.contains("let ") || clean.contains("var ") || clean.contains("-> ")) || clean.contains("import SwiftUI") { return "swift" }
+    if clean.contains("public static void") || clean.contains("System.out.") { return "java" }
+    if clean.contains("using System") || clean.contains("Console.Write") { return "csharp" }
+    if clean.contains("fun ") && clean.contains("val ") { return "kotlin" }
+    if (clean.contains(": string") || clean.contains(": number")) && (clean.contains("interface ") || clean.contains("function ") || clean.contains("const ") || clean.contains("let ")) { return "typescript" }
+    if clean.contains("function ") || clean.contains("const ") || clean.contains("=> ") || clean.contains("console.") || clean.contains("let ") { return "javascript" }
+    if clean.contains("def ") && clean.contains("\nend") { return "ruby" }
+    if clean.contains("def ") || clean.contains("import ") || clean.contains("print(") || clean.contains("self.") || clean.contains("elif ") { return "python" }
+    if clean.contains("{") && clean.contains(": ") && clean.contains(";") { return "css" }
+    "text"
+}
+
+pub fn language_after(now: str, before: str, after: str) -> str {
+    let chosen = !before.trim().is_empty() && guess(before) != now
+    let found = guess(after)
+    if chosen || found == "text" { now.clone() } else { found }
+}
+
+pub fn escaped(text: str) -> str { text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;") }
+
+priv fn is_letter(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c == '$' || c >= 128u8 }
+priv fn is_digit(c: u8) -> bool { c >= '0' && c <= '9' }
+
+priv fn paint(mut out: str, class: str, text: str) {
+    if class.is_empty() { out.push(escaped(text)); return }
+    out.push("<i class=$class>")
+    out.push(escaped(text))
+    out.push("</i>")
+}
+
+priv fn end_of_word(code: str, from: u64) -> u64 {
+    let at = from
+    while at < code.len() && (is_letter(code.byte(at)) || is_digit(code.byte(at))) { at += 1 }
+    at
+}
+
+priv fn end_of_number(code: str, from: u64) -> u64 {
+    let at = end_of_word(code, from)
+    if at + 1 < code.len() && code.byte(at) == '.' && is_digit(code.byte(at + 1)) { end_of_word(code, at + 1) } else { at }
+}
+
+priv fn end_of_string(code: str, from: u64) -> Option<u64> {
+    let quote = code.byte(from)
+    let triple = from + 2 < code.len() && quote != '`' && code.byte(from + 1) == quote && code.byte(from + 2) == quote
+    if triple {
+        let mark = code[from..from + 3].clone()
+        return .Some(if seek(code, mark, from + 3) is .Some(end) { end + 3 } else { code.len() })
+    }
+    let at = from + 1
+    while at < code.len() {
+        let c = code.byte(at)
+        if c == quote { return .Some(at + 1) }
+        if c == '\n' && quote != '`' { return .None }
+        at += if c == '\\' && at + 1 < code.len() && code.byte(at + 1) < 128u8 { 2 } else { 1 }
+    }
+    if quote == '`' { .Some(code.len()) } else { .None }
+}
+
+priv fn seek(text: str, mark: str, from: u64) -> Option<u64> {
+    if from > text.len() { return .None }
+    let at = text.find_from(mark, from) catch { NotFound {} => return .None }
+    .Some(at)
+}
+
+priv fn past(code: str, mark: str, from: u64) -> u64 { if seek(code, mark, from) is .Some(at) { at + mark.len() } else { code.len() } }
+priv fn line_end(code: str, from: u64) -> u64 { if seek(code, "\n", from) is .Some(at) { at } else { code.len() } }
+
+pub fn colored(code: str, id: str) -> str {
+    let language = languages()[language_named(id) ?? 0].clone()
+    if language.id == "text" { return escaped(code) }
+    if language.id == "html" { return colored_markup(code, language) }
+    let keyed = language.id == "json" || language.id == "yaml" || language.id == "css"
+    let out = std.text.with_capacity(code.len() * 3)
+    let at: u64 = 0
+    while at < code.len() {
+        let c = code.byte(at)
+        let end = at + 1
+        let class = ""
+        if !language.line.is_empty() && std.text.matches_at(code, at, language.line) {
+            end = line_end(code, at)
+            class = "c"
+        } else if !language.open.is_empty() && std.text.matches_at(code, at, language.open) {
+            end = past(code, language.close, at + language.open.len())
+            class = "c"
+        } else if c == '"' || c == '\'' || c == '`' {
+            if end_of_string(code, at) is .Some(close) {
+                end = close
+                class = if keyed && next_is(code, end, ':') { "a" } else { "s" }
+            }
+        } else if is_digit(c) {
+            end = end_of_number(code, at)
+            class = "n"
+        } else if is_letter(c) {
+            end = end_of_word(code, at)
+            let word = code[at..end].clone()
+            class = if language.words.contains(" $word ") { "k" } else if keyed && next_is(code, end, ':') { "a" } else if next_is(code, end, '(') { "f" } else if c >= 'A' && c <= 'Z' { "t" } else { "" }
+        }
+        paint(mut out, class, code[at..end].clone())
+        at = end
+    }
+    out
+}
+
+priv fn next_is(code: str, from: u64, wanted: u8) -> bool {
+    let at = from
+    while at < code.len() && code.byte(at) == ' ' { at += 1 }
+    at < code.len() && code.byte(at) == wanted
+}
+
+priv fn colored_markup(code: str, language: Language) -> str {
+    let out = std.text.with_capacity(code.len() * 3)
+    let at: u64 = 0
+    let in_tag = false
+    while at < code.len() {
+        let c = code.byte(at)
+        let end = at + 1
+        let class = ""
+        if std.text.matches_at(code, at, language.open) {
+            end = past(code, language.close, at)
+            class = "c"
+        } else if c == '<' && at + 1 < code.len() && (is_letter(code.byte(at + 1)) || code.byte(at + 1) == '/' || code.byte(at + 1) == '!') {
+            end = end_of_word(code, at + 2)
+            class = "k"
+            in_tag = true
+        } else if in_tag && c == '>' {
+            class = "k"
+            in_tag = false
+        } else if in_tag && (c == '"' || c == '\'') {
+            if end_of_string(code, at) is .Some(close) { end = close; class = "s" }
+        } else if is_letter(c) {
+            end = end_of_word(code, at)
+            class = if in_tag { "a" } else { "" }
+        }
+        paint(mut out, class, code[at..end].clone())
+        at = end
+    }
+    out
+}
+
+priv fn heading_depth(line: str) -> u64 {
+    let depth: u64 = 0
+    while depth < line.len() && line.byte(depth) == '#' { depth += 1 }
+    if depth > 0 && depth < 7 && depth < line.len() && line.byte(depth) == ' ' { depth } else { 0 }
+}
+
+priv fn is_rule_row(line: str) -> bool {
+    let clean = line.trim()
+    if !clean.contains("-") || !clean.contains("|") { return false }
+    for i in 0..clean.len() {
+        let c = clean.byte(i)
+        if c != '-' && c != '|' && c != ':' && c != ' ' { return false }
+    }
+    true
+}
+
+priv fn safe_address(address: str) -> bool {
+    let clean = std.text.ascii_lower_str(address.trim())
+    clean.starts_with("https://") || clean.starts_with("http://") || clean.starts_with("mailto:") || !clean.contains(":")
+}
+
+priv fn between(text: str, from: u64, mark: str) -> Option<u64> { if seek(text, mark, from) is .Some(at) { if at > from { .Some(at) } else { .None } } else { .None } }
+
+priv fn link_at(text: str, at: u64) -> Option<(str, str, u64)> {
+    let .Some(middle) = between(text, at + 1, "](") else { return .None }
+    let .Some(end) = seek(text, ")", middle + 2) else { return .None }
+    let label = text[at + 1..middle].clone()
+    let address = text[middle + 2..end].clone()
+    if label.contains("\n") || address.contains(" ") || !safe_address(address) { return .None }
+    .Some((label, address, end + 1))
+}
+
+pub fn inline(text: str) -> str {
+    let out = ""
+    let at: u64 = 0
+    while at < text.len() {
+        let c = text.byte(at)
+        if c == '\\' && at + 1 < text.len() && text.byte(at + 1) < 128u8 && !is_letter(text.byte(at + 1)) {
+            out.push(escaped(text[at + 1..at + 2].clone()))
+            at += 2
+            continue
+        }
+        if c == '`' {
+            if between(text, at + 1, "`") is .Some(end) { out.push("<code>${escaped(text[at + 1..end].clone())}</code>"); at = end + 1; continue }
+        }
+        if std.text.matches_at(text, at, "**") {
+            if between(text, at + 2, "**") is .Some(end) { out.push("<b>${inline(text[at + 2..end].clone())}</b>"); at = end + 2; continue }
+        }
+        if std.text.matches_at(text, at, "~~") {
+            if between(text, at + 2, "~~") is .Some(end) { out.push("<s>${inline(text[at + 2..end].clone())}</s>"); at = end + 2; continue }
+        }
+        let word_start = at == 0 || !is_letter(text.byte(at - 1))
+        if (c == '*' || (c == '_' && word_start)) && at + 1 < text.len() && text.byte(at + 1) != ' ' {
+            if between(text, at + 1, if c == '*' { "*" } else { "_" }) is .Some(end) { out.push("<em>${inline(text[at + 1..end].clone())}</em>"); at = end + 1; continue }
+        }
+        if c == '!' && at + 1 < text.len() && text.byte(at + 1) == '[' {
+            if link_at(text, at + 1) is .Some(found) { out.push("<img alt=\"${escaped(found.0)}\" src=\"${escaped(found.1)}\">"); at = found.2; continue }
+        }
+        if c == '[' {
+            if link_at(text, at) is .Some(found) { out.push("<a href=\"${escaped(found.1)}\">${inline(found.0)}</a>"); at = found.2; continue }
+        }
+        let end = at + 1
+        while end < text.len() && !is_special(text.byte(end)) { end += 1 }
+        out.push(escaped(text[at..end].clone()))
+        at = end
+    }
+    out
+}
+
+priv fn is_special(c: u8) -> bool { c == '*' || c == '_' || c == '`' || c == '[' || c == '!' || c == '\\' || c == '~' }
+
+priv fn cells(line: str) -> Vec<str> {
+    let clean = line.trim().replace("\\|", "\u{1}")
+    if clean.starts_with("|") { clean = clean[1..clean.len()].clone() }
+    if clean.ends_with("|") { clean = clean[0..clean.len() - 1].clone() }
+    let found: Vec<str> = []
+    for part in clean.split("|") { found.push(part.trim().replace("\u{1}", "|")) }
+    found
+}
+
+priv fn side(rule: str) -> str {
+    if rule.ends_with(":") { if rule.starts_with(":") { " class=mid" } else { " class=end" } } else { "" }
+}
+
+priv fn table_row(line: str, rules: Vec<str>, tag: str) -> str {
+    let out = "<tr>"
+    let found = cells(line)
+    for i in 0..rules.len() { out.push("<$tag${side(rules[i])}>${if i < found.len() { inline(found[i]) } else { "" }}</$tag>") }
+    out.push("</tr>")
+    out
+}
+
+priv struct Bullet { depth: u64, ordered: bool, text: str }
+
+priv fn bullet(line: str) -> Option<Bullet> {
+    let clean = line.trim()
+    let depth = (line.len() - std.text.trim_start(line).len()) / 2
+    if clean.starts_with("- ") || clean.starts_with("* ") || clean.starts_with("+ ") { return .Some(Bullet { depth, ordered: false, text: clean[2..clean.len()].trim() }) }
+    let at: u64 = 0
+    while at < clean.len() && is_digit(clean.byte(at)) { at += 1 }
+    if at > 0 && at < 4 && std.text.matches_at(clean, at, ". ") { return .Some(Bullet { depth, ordered: true, text: clean[at + 2..clean.len()].trim() }) }
+    .None
+}
+
+priv fn point(text: str) -> str {
+    if text.starts_with("[ ] ") { return "<li class=task>☐ ${inline(text[4..text.len()].clone())}" }
+    if text.starts_with("[x] ") || text.starts_with("[X] ") { return "<li class=task>☑ ${inline(text[4..text.len()].clone())}" }
+    "<li>${inline(text)}"
+}
+
+priv fn listed(lines: Vec<str>, from: u64, mut out: str) -> u64 {
+    let open: Vec<(u64, bool)> = []
+    let at = from
+    while at < lines.len() {
+        let .Some(b) = bullet(lines[at]) else { break }
+        while open.len() > 0 && (open[open.len() - 1].0 > b.depth || (open[open.len() - 1].0 == b.depth && open[open.len() - 1].1 != b.ordered)) {
+            out.push(if open[open.len() - 1].1 { "</li></ol>" } else { "</li></ul>" })
+            let _ = open.pop() ?? (0, false)
+        }
+        if open.is_empty() || open[open.len() - 1].0 < b.depth {
+            out.push(if b.ordered { "<ol>" } else { "<ul>" })
+            open.push((b.depth, b.ordered))
+        } else {
+            out.push("</li>")
+        }
+        out.push(point(b.text))
+        at += 1
+    }
+    while open.len() > 0 {
+        out.push(if open[open.len() - 1].1 { "</li></ol>" } else { "</li></ul>" })
+        let _ = open.pop() ?? (0, false)
+    }
+    at
+}
+
+priv fn starts_block(lines: Vec<str>, at: u64) -> bool {
+    let clean = lines[at].trim()
+    let table = at + 1 < lines.len() && clean.contains("|") && is_rule_row(lines[at + 1])
+    clean.is_empty() || heading_depth(clean) > 0 || clean.starts_with("```") || clean.starts_with(">") || is_line(clean) || bullet(lines[at]) is .Some(_) || table
+}
+
+priv fn is_line(clean: str) -> bool { clean == "---" || clean == "***" || clean == "___" }
+
+pub fn rendered(source: str) -> str {
+    let lines = source.replace("\r\n", "\n").split("\n")
+    let out = ""
+    let at: u64 = 0
+    while at < lines.len() {
+        let clean = lines[at].trim()
+        let depth = heading_depth(clean)
+        if clean.is_empty() { at += 1; continue }
+        if depth > 0 {
+            out.push("<h$depth>${inline(clean[depth + 1..clean.len()].trim())}</h$depth>")
+            at += 1
+        } else if clean.starts_with("```") {
+            let word = clean[3..clean.len()].trim()
+            let code: Vec<str> = []
+            at += 1
+            while at < lines.len() && !lines[at].trim().starts_with("```") { code.push(lines[at].clone()); at += 1 }
+            at += 1
+            out.push("<pre>${colored(std.text.join(code, "\n"), word)}</pre>")
+        } else if is_line(clean) {
+            out.push("<hr>")
+            at += 1
+        } else if clean.starts_with(">") {
+            let quote: Vec<str> = []
+            while at < lines.len() && lines[at].trim().starts_with(">") { let q = lines[at].trim(); quote.push(q[1..q.len()].trim()); at += 1 }
+            out.push("<blockquote>${rendered(std.text.join(quote, "\n"))}</blockquote>")
+        } else if at + 1 < lines.len() && clean.contains("|") && is_rule_row(lines[at + 1]) {
+            let rules = cells(lines[at + 1])
+            out.push("<table><thead>${table_row(lines[at], rules, "th")}</thead><tbody>")
+            at += 2
+            while at < lines.len() && lines[at].contains("|") { out.push(table_row(lines[at], rules, "td")); at += 1 }
+            out.push("</tbody></table>")
+        } else if bullet(lines[at]) is .Some(_) {
+            at = listed(lines, at, mut out)
+        } else {
+            let words: Vec<str> = [inline(clean)]
+            at += 1
+            while at < lines.len() && !starts_block(lines, at) { words.push(inline(lines[at].trim())); at += 1 }
+            out.push("<p>${std.text.join(words, "<br>")}</p>")
+        }
+    }
+    out
+}
+
+priv fn records(text: str, comma: u8) -> Vec<Vec<str>> {
+    let rows: Vec<Vec<str>> = []
+    let row: Vec<str> = []
+    let field = ""
+    let quoted = false
+    let from: u64 = 0
+    let at: u64 = 0
+    while at < text.len() {
+        let c = text.byte(at)
+        if quoted && c == '"' && at + 1 < text.len() && text.byte(at + 1) == '"' {
+            field.push(text[from..at + 1].clone())
+            at += 2
+            from = at
+            continue
+        }
+        if c == '"' && (quoted || from == at && field.is_empty()) {
+            field.push(text[from..at].clone())
+            quoted = !quoted
+            from = at + 1
+        } else if !quoted && (c == comma || c == '\n') {
+            field.push(text[from..at].clone())
+            row.push(std.mem.replace(mut field, ""))
+            from = at + 1
+            if c == '\n' { rows.push(std.mem.replace(mut row, [])) }
+        }
+        at += 1
+    }
+    field.push(text[from..text.len()].clone())
+    if !field.is_empty() || !row.is_empty() { row.push(field); rows.push(row) }
+    rows
+}
+
+priv fn is_number(text: str) -> bool {
+    let digits: u64 = 0
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if is_digit(c) { digits += 1 } else if c != '.' && c != ',' && c != '-' && c != '%' && c != '$' && c != '+' { return false }
+    }
+    digits > 0
+}
+
+pub fn table_from(text: str, comma: u8) -> str {
+    let rows = records(text.trim(), comma)
+    if rows.is_empty() { return "" }
+    let wide: u64 = 0
+    for row in rows { wide = std.num.max<u64>(wide, row.len()) }
+    let out: Vec<str> = []
+    for r in 0..rows.len() {
+        let line = "|"
+        for c in 0..wide {
+            let cell = if c < rows[r].len() { rows[r][c].trim().replace("|", "\\|").replace("\n", " ") } else { "" }
+            line.push(" $cell |")
+        }
+        out.push(line)
+        if r > 0 { continue }
+        let rule = "|"
+        for c in 0..wide {
+            let sample = if rows.len() > 1 && c < rows[1].len() { rows[1][c].trim() } else { "" }
+            rule.push(if is_number(sample) { "---:|" } else { "---|" })
+        }
+        out.push(rule)
+    }
+    std.text.join(out, "\n")
+}
+
+priv fn inside_tag(text: str, lower: str, tag: str) -> str {
+    let .Some(open) = seek(lower, "<$tag", 0) else { return "" }
+    let .Some(start) = seek(lower, ">", open) else { return "" }
+    let .Some(end) = seek(lower, "</$tag", start) else { return "" }
+    let out = ""
+    let hidden = false
+    let at = start + 1
+    for i in start + 1..end {
+        let c = text.byte(i)
+        if c == '<' { if !hidden { out.push(text[at..i].clone()) }; hidden = true }
+        if c == '>' && hidden { hidden = false; at = i + 1; out.push(" ") }
+    }
+    if !hidden { out.push(text[at..end].clone()) }
+    let words = std.text.join(std.text.split_whitespace(out), " ")
+    words.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&nbsp;", " ").replace("&amp;", "&")
+}
+
+pub fn derived_title(kind: infinitzoom.board.Kind, body: str) -> str {
+    let start = body[0..body.floor_char_boundary(std.num.min<u64>(body.len(), TITLE_SEARCH))].clone()
+    if kind is .Html {
+        let lower = std.text.ascii_lower_str(start)
+        let title = inside_tag(start, lower, "title")
+        return if title.is_empty() { inside_tag(start, lower, "h1") } else { title }
+    }
+    if kind is .Markdown {
+        for line in start.lines() {
+            let clean = line.trim()
+            if clean.is_empty() { continue }
+            if clean.starts_with("|") || clean.starts_with("```") { return "" }
+            return clean[(if heading_depth(clean) > 0 { heading_depth(clean) + 1 } else { 0 })..clean.len()].trim().replace("**", "").replace("`", "")
+        }
+    }
+    ""
+}
+
+priv fn fonts(up: str) -> str {
+    "@font-face{font-family:'Playfair Display';font-weight:600;src:url('$up.fonts/Playfair-SemiBold.ttf')}@font-face{font-family:Figtree;font-weight:400;src:url('$up.fonts/Figtree-Regular.ttf')}@font-face{font-family:Figtree;font-weight:600;src:url('$up.fonts/Figtree-SemiBold.ttf')}"
+}
+
+priv fn hex(rgb: u32) -> str {
+    let digits = "0123456789abcdef"
+    let out = "#"
+    for i in 0..6u32 {
+        let d = ((rgb >> (20u32 - i * 4u32)) & 15u32).to_u64()
+        out.push(digits[d..d + 1].clone())
+    }
+    out
+}
+
+pub fn is_whole_page(source: str) -> bool {
+    let start = std.text.ascii_lower_str(source[0..source.floor_char_boundary(std.num.min<u64>(source.len(), TITLE_SEARCH))].clone())
+    start.contains("<html") || start.contains("<!doctype") || start.contains("<body") || start.contains("<head>")
+}
+
+priv fn html_page(source: str, up: str) -> str {
+    if is_whole_page(source) { return source.clone() }
+    let alone = std.text.ascii_lower_str(source.trim()).starts_with("<svg")
+    let extra = if alone { "body{height:100vh;display:grid;place-items:center}body>svg{max-width:100vw;max-height:100vh}" } else { "" }
+    "<!doctype html><meta charset=utf-8><style>${fonts(up)}body{margin:0;font-family:Figtree,system-ui,sans-serif}$extra</style>\n$source"
+}
+
+pub fn letter_size(code: str, w: f64, h: f64) -> f64 {
+    let rows: u64 = 0
+    let across: u64 = 20
+    for line in code.trim_end().split("\n") {
+        rows += 1
+        across = std.num.max<u64>(across, line.len() + std.text.count(line, "\t") * 3)
+    }
+    let by_width = (w - 130.0) / (across.to_f64() * LETTER_SHAPE)
+    let by_height = (h - 112.0) / (rows.to_f64() * 1.55)
+    std.f64.floor(std.num.clamp<f64>(std.num.min<f64>(by_width, by_height), 14.0, 40.0))
+}
+
+priv fn run_button(running: bool) -> str { "<button id=run>${if running { "Stop" } else { "Run" }}</button>" }
+
+priv fn output_pane(outcome: infinitzoom.runner.Outcome, language: str, size: u64) -> str {
+    let mood = if outcome.running { "busy" } else if outcome.code == 0 { "good" } else { "bad" }
+    "<section id=out><p class=$mood>${infinitzoom.runner.status(outcome, language)}</p><pre style='font-size:${std.num.clamp<u64>(size, 16, 26)}px'>${escaped(infinitzoom.runner.words(outcome))}</pre></section>"
+}
+
+priv fn code_page(item: infinitzoom.board.Item, outcome: Option<infinitzoom.runner.Outcome>) -> str {
+    let code = item.body.trim_end()
+    let numbers: Vec<str> = []
+    for i in 0..code.split("\n").len() { numbers.push("${i + 1}") }
+    let size = letter_size(code, item.area.w, if outcome is .Some(_) { item.area.h * CODE_SHARE } else { item.area.h }).to_u64()
+    let running = if outcome is .Some(o) { o.running } else { false }
+    let button = if infinitzoom.runner.can_run(item) { run_button(running) } else { "" }
+    let below = if outcome is .Some(o) { output_pane(o, item.language, size) } else { "" }
+    let theme = CODE_THEMES[item.tint.to_u64() % 5]
+    "<!doctype html><meta charset=utf-8><style>${fonts("")}:root{$theme}$CODE_STYLE pre{font-size:${size}px}</style><header><b>${escaped(item.title)}</b><span>${label_of(item.language)}$button</span></header><main><pre class=n>${std.text.join(numbers, "\n")}</pre><pre>${colored(code, item.language)}</pre></main>$below<script>$CLICKED</script>"
+}
+
+priv const CODE_SHARE: f64 = 0.6
+priv const CLICKED: str = "document.addEventListener('click',e=>{if(e.isTrusted&&e.target.closest('#run'))webkit.messageHandlers.run.postMessage(0)})"
+priv const INK_STYLE: str = "i{font-style:normal}.k{color:var(--k)}.s{color:var(--s)}.n{color:var(--n)}.f{color:var(--f)}.t{color:var(--t)}.a{color:var(--a)}.c{color:var(--dim)}"
+priv const CODE_STYLE: str = "i{font-style:normal}.k{color:var(--k)}.s{color:var(--s)}i.n{color:var(--n)}.f{color:var(--f)}.t{color:var(--t)}.a{color:var(--a)}.c{color:var(--dim)}body{margin:0;height:100vh;display:flex;flex-direction:column;background:var(--bg);color:var(--ink)}header{display:flex;justify-content:space-between;padding:20px 32px 12px;font:16px Figtree,sans-serif;color:var(--dim)}header b{font-weight:600;color:var(--ink)}main{flex:1;min-height:0;display:flex;gap:24px;overflow:auto;padding:8px 32px 32px}pre{margin:0;font-family:ui-monospace,Menlo,monospace;line-height:1.55;tab-size:4}pre.n{color:var(--dim);opacity:.6;text-align:right;user-select:none}header{align-items:center;min-height:36px}header span{display:flex;align-items:center;gap:16px}#run{font:600 16px Figtree,sans-serif;border:0;border-radius:8px;padding:8px 20px;background:#1668DC;color:#FFFFFF;cursor:pointer}#run:active{opacity:.75}#out{flex:none;max-height:40vh;min-height:22vh;box-sizing:border-box;overflow:auto;padding:16px 32px 24px;border-top:2px solid color-mix(in srgb,var(--ink) 16%,transparent);background:color-mix(in srgb,var(--ink) 6%,var(--bg))}#out p{margin:0 0 8px;font:600 15px Figtree,sans-serif;color:var(--dim)}#out p.good{color:var(--s)}#out p.bad{color:var(--n)}#out pre{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.4}"
+priv const PAGE_STYLE: str = "body{margin:0;padding:48px 56px;font:22px/1.5 Figtree,sans-serif;color:#1A1A1A}body>:first-child{margin-top:0}h1,h2,h3,h4,h5,h6{font-family:'Playfair Display',serif;font-weight:600;line-height:1.2;margin:1.1em 0 .45em}h1{font-size:46px}h2{font-size:34px}h3{font-size:27px}h4,h5,h6{font-size:22px}p,ul,ol,table,pre,blockquote{margin:0 0 .9em}ul,ol{padding-left:1.3em}li{margin:.25em 0}li.task{list-style:none;margin-left:-1.1em}a{color:#1668DC}img{max-width:100%;border-radius:8px}code{font:.86em ui-monospace,Menlo,monospace;background:#0001;padding:.12em .35em;border-radius:5px}pre{font:18px/1.55 ui-monospace,Menlo,monospace;background:var(--bg);color:var(--ink);padding:20px 24px;border-radius:10px;overflow:auto;tab-size:4}blockquote{font:italic 600 27px/1.4 'Playfair Display',serif;padding-left:24px;border-left:4px solid #1A1A1A40}blockquote p{margin:0}hr{border:0;border-top:2px solid #1A1A1A26;margin:1.5em 0}table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}th{text-align:left;font-weight:600;border-bottom:2px solid #1A1A1A}td{border-bottom:1px solid #1A1A1A26}th,td{padding:.5em .7em}.mid{text-align:center}.end{text-align:right}"
+
+priv fn markdown_page(item: infinitzoom.board.Item) -> str {
+    let paper = hex(infinitzoom.look.PAPERS[item.tint.to_u64() % 5])
+    "<!doctype html><meta charset=utf-8><style>${fonts("")}:root{${CODE_THEMES[0]}}$INK_STYLE$PAGE_STYLE body{background:$paper}</style>${rendered(item.body)}"
+}
+
+pub fn page(item: infinitzoom.board.Item, outcome: Option<infinitzoom.runner.Outcome>) -> str {
+    match item.kind {
+        .Code => code_page(item, outcome)
+        .Markdown => markdown_page(item)
+        _ => html_page(item.body, if item.folder.is_empty() { "" } else { "../" })
+    }
+}
+
+pub fn read(code: u64) -> Option<Choice> {
+    if code == WRITE_CODES { return .Some(.Write(.Html)) }
+    if code == WRITE_CODES + 1 { return .Some(.Write(.Code)) }
+    if code == WRITE_CODES + 2 { return .Some(.Write(.Markdown)) }
+    if code == WRITE_CODES + 3 { return .Some(.Table) }
+    if code >= LANGUAGE_CODES && code < LANGUAGE_CODES + languages().len() { return .Some(.Speak(code - LANGUAGE_CODES)) }
+    .None
+}
+
+pub fn menu() -> str {
+    "item\t$WRITE_CODES\tHTML design\t0\te\nitem\t${WRITE_CODES + 1}\tCode\t0\ti\nitem\t${WRITE_CODES + 2}\tMarkdown page\t0\tm\nitem\t${WRITE_CODES + 3}\tTable\t0\t"
+}
+
+pub fn language_menu(now: str) -> str {
+    let rows: Vec<str> = []
+    let all = languages()
+    for i in 0..all.len() { rows.push("item\t${LANGUAGE_CODES + i}\t${all[i].label}\t${if all[i].id == now { "1" } else { "0" }}\t") }
+    std.text.join(rows, "\n")
+}
+
+pub fn starter(kind: infinitzoom.board.Kind) -> Written {
+    match kind {
+        .Code => Written { kind, body: STARTER_CODE, language: "javascript" }
+        .Markdown => Written { kind, body: STARTER_MARKDOWN }
+        _ => Written { kind: .Html, body: STARTER_HTML }
+    }
+}
+
+pub fn room(kind: infinitzoom.board.Kind) -> (f64, f64) {
+    match kind { .Code => (1120.0, 630.0), .Markdown => (900.0, 680.0), _ => (1280.0, 720.0) }
+}

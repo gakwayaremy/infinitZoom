@@ -1,0 +1,70 @@
+namespace infinitzoom.face_tests
+
+priv fn codes(text: str, kinds: Vec<str>) -> Vec<u64> {
+    let found: Vec<u64> = []
+    for line in text.split("\n") {
+        let parts = line.split("\t")
+        for kind in kinds { if parts[0] == kind { found.push(std.num.parse_u64(parts[1].clone()) ?? 999) } }
+    }
+    found
+}
+
+test "the camera cycles through every shape and full screen toggles back" {
+    let s = infinitzoom.face.Settings {}.shown(.Square)
+    assert infinitzoom.face.Shape.Circle.next() == .Square
+    assert infinitzoom.face.Shape.Square.next() == .Side
+    assert infinitzoom.face.Shape.Side.next() == .Full
+    assert infinitzoom.face.Shape.Full.next() == .Circle
+    assert s.asked(.Square, .Full) == .Full
+    assert s.shown(.Full).asked(.Full, .Full) == .Square
+    assert s.shown(.Off).home == .Square
+}
+
+test "a style changes the tone and leaves framing and shape alone" {
+    let s = infinitzoom.face.Settings { zoom: 1.6, blur: 0.4, size: 0.5, mirrored: false }
+    for i in 0..infinitzoom.face.styles().len() {
+        let next = s.styled(i)
+        assert next.style() == .Some(i)
+        assert next.zoom == 1.6 && next.blur == 0.4 && next.size == 0.5 && !next.mirrored
+    }
+    assert s.styled(99) == s
+    assert s.tuned(.Warmth, 0.123).style_name() == "Custom"
+    assert s.tuned(.Warmth, 0.123).next_style().style_name() == "Natural"
+}
+
+test "values stay inside their limits" {
+    let s = infinitzoom.face.Settings {}
+    assert s.tuned(.Zoom, 50.0).zoom == 3.0
+    assert s.tuned(.Zoom, -2.0).zoom == 1.0
+    assert s.tuned(.Color, std.f64.ln(-1.0)) == s
+    let big = s
+    for _n in 0..40u64 { big = big.grown(true) }
+    assert big.size == 0.7
+    let bad = infinitzoom.face.Settings { home: .Full, size: 9.0, tone: infinitzoom.face.Tone { warmth: -7.0 } }.settled()
+    assert bad.home == .Circle && bad.size == 0.7 && bad.tone.warmth == -1.0
+    assert s.settled() == s
+}
+
+test "everything in the menu and the panel can be read back" {
+    let s = infinitzoom.face.Settings {}
+    for shape in [infinitzoom.face.Shape.Circle, .Square, .Side, .Full] {
+        for code in codes(infinitzoom.face.menu(s, shape, false), ["item"]) { assert infinitzoom.face.read(code, 0.0) is .Some(_) }
+        for code in codes(infinitzoom.face.panel(s, shape), ["choice", "slider", "switch", "button"]) { assert infinitzoom.face.read(code, 0.0) is .Some(_) }
+    }
+    assert infinitzoom.face.read(999, 0.0) is .None
+    assert infinitzoom.face.panel(s, .Square).contains("Round corners")
+    assert !infinitzoom.face.panel(s, .Circle).contains("Round corners")
+    assert !infinitzoom.face.panel(s, .Full).contains("Outline")
+}
+
+test "saved settings load again, also from an older file" {
+    let s = infinitzoom.face.Settings { blur: 0.3 }.styled(6).shown(.Square)
+    assert (std.json.decode<infinitzoom.face.Settings>(std.json.encode(s)) ?? infinitzoom.face.Settings {}) == s
+    let old = std.json.decode<infinitzoom.face.Settings>(r#"{"zoom":2.0}"#) ?? infinitzoom.face.Settings {}
+    assert old == infinitzoom.face.Settings { zoom: 2.0 }
+}
+
+test "the native side gets one number per control and the mirror" {
+    assert infinitzoom.face.Settings {}.numbers().len() == 14
+    assert infinitzoom.face.Settings {}.flipped().numbers()[13] == 0.0
+}

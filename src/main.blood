@@ -1,0 +1,109 @@
+namespace infinitzoom
+
+pub fn paint(a: infinitzoom.app.App, mut v: ui.View<infinitzoom.app.Msg>) {
+    v.stack("root", ui.Box.fixed(a.window_w.to_f32(), a.window_h.to_f32())) { mut v =>
+        infinitzoom.canvas_view.draw(a, mut v)
+        infinitzoom.chrome_view.draw(a, mut v)
+    }
+}
+
+pub fn receive(mut a: infinitzoom.app.App, move msg: infinitzoom.app.Msg, move cmds: ui.Cmds<infinitzoom.app.Msg>) -> ui.Cmds<infinitzoom.app.Msg> {
+    let asks_address = if msg is .Use(tool) { tool is .Website && !(a.panel is .Address) } else { false }
+    if asks_address {
+        a.open_address()
+        cmds.focus(ui.key("root").child("address-place").child("address").child("url"))
+        return move cmds
+    }
+    let leaves_field = msg is .Down { .. } || msg is .Escape || msg is .DoneTyping
+    if leaves_field { cmds.focus(ui.Id.none()) }
+    match move msg {
+        .NameChanged(change) => a.name_typed(move change)
+        .AddressChanged(change) => a.address_typed(move change)
+        .TitleChanged(change) => a.title_typed(move change)
+        .GoalChanged(change) => a.goal_typed(move change)
+        other => a.inbox.push(move other)
+    }
+    move cmds
+}
+
+pub fn library_root() -> str needs { std.sys.Env } {
+    if std.sys.Env.var("INFINITZOOM_HOME") is .Some(chosen) { return chosen }
+    let on = infinitzoom.host.os()
+    infinitzoom.host.boards(on, std.sys.Env.var(infinitzoom.host.home_name(on)) ?? "/tmp", std.sys.Env.var(infinitzoom.host.data_name(on)) ?? "")
+}
+
+pub fn catch_up(mut a: infinitzoom.app.App, mut sh: ui.Window) needs { ui.WindowHost, ui.MacUnsafeHost, std.sys.Fs, infinitzoom.stage.Stage, infinitzoom.stage.Frames } {
+    a.tick(std.perf.now_ns())
+    let said = std.mem.take(mut a.inbox)
+    let board = a.board_id.clone()
+    for msg in move said { a.update(move msg) }
+    while infinitzoom.stage.next_event() is .Some(event) { a.hear(mut sh, event.clone()) }
+    if a.board_id != board { a.release_pictures(mut sh) }
+    a.settle_pictures(mut sh)
+    a.release_stale(mut sh)
+    a.show_video(mut sh)
+    if !(std.os.target() is .MacOs) { a.clip_page() }
+    a.prepare()
+}
+
+pub fn main() -> u8 {
+    provide { infinitzoom.stage.Stage, std.sys.Host } {
+        let args = std.os.args()
+        if args.len() > 0 {
+            if !args[0].starts_with("-") || args[0] == "--help" || args[0] == "-h" { return infinitzoom.wire.command(infinitzoom.library_root(), args) }
+        }
+    }
+    provide { ui.WindowHost, ui.MacUnsafeHost, infinitzoom.stage.Stage, infinitzoom.stage.Frames, std.sys.Host } {
+        if !(std.os.target() is .MacOs) {
+            if infinitzoom.stage.Frames.already_open(std.bytes.of_str(infinitzoom.wire.socket(infinitzoom.library_root()))) != 0 { return 0u8 }
+        }
+        let sh = ui.Window.open(1360.0, 860.0, "infinitZoom", .Dark, .Standard { min_w_pt: 1180.0, min_h_pt: 540.0 })
+        if !sh.is_open() { return 2u8 }
+        defer sh.close()
+        if infinitzoom.stage.Stage.start(sh.host_handle()) == 0 { return 3u8 }
+        let _ = infinitzoom.look.install_fonts(mut sh)
+        let a = infinitzoom.app.App.new(infinitzoom.library_root())
+        a.window_w = 1360.0
+        a.window_h = 860.0
+        a.now_ns = std.perf.now_ns()
+        a.start()
+        let _ = infinitzoom.stage.Stage.serve(std.bytes.of_str(infinitzoom.wire.socket(a.root)))
+        let scene = ui.Scene.open<infinitzoom.app.Msg>(1024, 1360.0, 860.0)
+        let events: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(32, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
+        let text = ui.OutlineText {}
+        let open = true
+        let titled = ""
+        while open {
+            open = {
+                let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut events, 0u64, 32u64)
+                sh.poll_inputs_with(a.wait_ms(), mut into, mut scene, mut a, text, infinitzoom.paint) { mut app, move msg, move cmds =>
+                    infinitzoom.receive(mut app, move msg, move cmds)
+                }
+            }
+            if !open { break }
+            let title = infinitzoom.host.window_title(infinitzoom.host.os(), a.board.name)
+            if title != titled {
+                let _ = sh.set_title(title)
+                titled = move title
+            }
+            let size = scene.vp()
+            a.resized(size.w.to_f64(), size.h.to_f64())
+            infinitzoom.catch_up(mut a, mut sh)
+            if a.fullscreen_wanted {
+                a.fullscreen_wanted = false
+                infinitzoom.stage.Stage.fullscreen(if a.presenting { 1 } else { 0 })
+            }
+            if a.changed {
+                a.changed = false
+                scene.invalidate()
+            }
+            let kind = scene.step_host_with(a, mut sh, infinitzoom.paint)
+            let active = scene.wants_frame() || a.active()
+            if !(kind is ui.engine.FrameKind.Idle) || active { let _ = sh.present(mut scene, kind, active) }
+        }
+        infinitzoom.stage.Stage.record_settle()
+        a.save_now()
+        a.save_look()
+        0u8
+    }
+}

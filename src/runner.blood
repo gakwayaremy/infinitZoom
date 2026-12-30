@@ -1,0 +1,137 @@
+namespace infinitzoom.runner
+
+pub const KEPT_OUTPUT: u64 = 20000
+priv const MISSING: i64 = 213
+priv const TIMED_OUT: i64 = -1
+priv const TOO_MUCH: i64 = -2
+priv const STOPPED: i64 = -3
+priv const CONSOLE: str = r#"globalThis.console={};for(const k of ['log','info','warn','error','debug'])console[k]=(...a)=>print(...a.map(x=>typeof x==='string'?x:x instanceof Error?String(x):JSON.stringify(x)??String(x)))"#
+priv const JSC: str = "/System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc"
+
+pub struct Recipe { pub file: str, pub script: str }
+
+@derive(Eq, Show)
+pub struct Outcome { pub token: u64, pub running: bool = true, pub code: i64 = 0, pub text: str = "", pub seconds: f64 = 0.0 }
+
+priv fn plain(file: str, tool: str, line: str) -> Option<Recipe> {
+    .Some(Recipe { file: file.clone(), script: "command -v $tool >/dev/null 2>&1 || exit $MISSING\n$line" })
+}
+
+priv fn is_cpp(code: str) -> bool {
+    for mark in ["std::", "<iostream>", "<vector>", "<string>", "using namespace", "template", "class ", "cout"] { if code.contains(mark) { return true } }
+    false
+}
+
+pub fn recipe(language: str, code: str) -> Option<Recipe> { recipe_on(infinitzoom.host.os(), language, code) }
+
+pub fn recipe_on(on: std.os.Os, language: str, code: str) -> Option<Recipe> {
+    match on {
+        .MacOs => mac_recipe(language, code)
+        .Windows => windows_recipe(language, code)
+        _ => linux_recipe(language, code)
+    }
+}
+
+priv fn linux_recipe(language: str, code: str) -> Option<Recipe> {
+    match language {
+        "javascript" => .Some(Recipe { file: "main.js", script: "if command -v node >/dev/null 2>&1; then exec node main.js; fi\nif command -v bun >/dev/null 2>&1; then exec bun main.js; fi\ncommand -v deno >/dev/null 2>&1 || exit $MISSING\nexec deno run main.js" })
+        "shell" => plain("main.sh", "bash", "if command -v zsh >/dev/null 2>&1; then exec zsh main.sh; fi\nexec bash main.sh")
+        "c" => if is_cpp(code) { plain("main.cpp", "c++", "c++ -std=c++20 -o app main.cpp && exec ./app") } else { plain("main.c", "cc", "cc -o app main.c -lm && exec ./app") }
+        _ => mac_recipe(language, code)
+    }
+}
+
+priv fn windows_plain(file: str, tool: str, line: str) -> Option<Recipe> {
+    .Some(Recipe { file: file.clone(), script: "(where $tool >nul 2>nul || exit $MISSING) & $line" })
+}
+
+priv fn windows_either(file: str, first: str, first_line: str, tool: str, line: str) -> Option<Recipe> {
+    .Some(Recipe { file: file.clone(), script: "(where $first >nul 2>nul && ($first_line & exit)) & (where $tool >nul 2>nul || exit $MISSING) & $line" })
+}
+
+priv fn windows_recipe(language: str, code: str) -> Option<Recipe> {
+    match language {
+        "javascript" => windows_either("main.js", "node", "node main.js", "bun", "bun main.js")
+        "typescript" => windows_either("main.ts", "bun", "bun main.ts", "node", "node main.ts")
+        "python" => windows_either("main.py", "py", "py -u main.py", "python", "python -u main.py")
+        "blood" => windows_plain("main.blood", "blood", "blood run main.blood")
+        "shell" => windows_plain("main.sh", "bash", "bash main.sh")
+        "ruby" => windows_plain("main.rb", "ruby", "ruby main.rb")
+        "php" => windows_plain("main.php", "php", "php main.php")
+        "swift" => windows_plain("main.swift", "swiftc", "swiftc main.swift -o app.exe && app.exe")
+        "go" => windows_plain("main.go", "go", "go run main.go")
+        "rust" => windows_plain("main.rs", "rustc", "rustc --edition 2021 -A warnings -o app.exe main.rs && app.exe")
+        "c" => if is_cpp(code) { windows_plain("main.cpp", "clang++", "clang++ -std=c++20 -o app.exe main.cpp && app.exe") } else { windows_plain("main.c", "clang", "clang -o app.exe main.c && app.exe") }
+        "java" => windows_plain("Main.java", "java", "java Main.java")
+        "kotlin" => windows_plain("main.kt", "kotlinc", "call kotlinc main.kt -include-runtime -d app.jar 2>&1 && java -jar app.jar")
+        "csharp" => windows_plain("main.cs", "dotnet", "dotnet run main.cs")
+        "sql" => windows_plain("main.sql", "sqlite3", "sqlite3 -batch -bail -header -box :memory: < main.sql")
+        _ => .None
+    }
+}
+
+priv fn mac_recipe(language: str, code: str) -> Option<Recipe> {
+    match language {
+        "javascript" => .Some(Recipe { file: "main.js", script: "if command -v node >/dev/null 2>&1; then exec node main.js; fi\nif command -v bun >/dev/null 2>&1; then exec bun main.js; fi\nexec $JSC -e \"${CONSOLE.replace("$", "\\$")}\" main.js" })
+        "typescript" => .Some(Recipe { file: "main.ts", script: "if command -v bun >/dev/null 2>&1; then exec bun main.ts; fi\nif command -v deno >/dev/null 2>&1; then exec deno run main.ts; fi\ncommand -v node >/dev/null 2>&1 || exit $MISSING\nexec node main.ts" })
+        "python" => plain("main.py", "python3", "exec python3 -u main.py")
+        "blood" => plain("main.blood", "blood", "exec blood run main.blood")
+        "shell" => plain("main.sh", "zsh", "exec zsh main.sh")
+        "ruby" => plain("main.rb", "ruby", "exec ruby main.rb")
+        "php" => plain("main.php", "php", "exec php main.php")
+        "swift" => plain("main.swift", "swift", "exec swift main.swift")
+        "go" => plain("main.go", "go", "exec go run main.go")
+        "rust" => plain("main.rs", "rustc", "rustc --edition 2021 -A warnings -o app main.rs && exec ./app")
+        "c" => if is_cpp(code) { plain("main.cpp", "clang++", "clang++ -std=c++20 -o app main.cpp && exec ./app") } else { plain("main.c", "clang", "clang -o app main.c && exec ./app") }
+        "java" => plain("Main.java", "java", "java -version >/dev/null 2>&1 || exit $MISSING\nexec java Main.java")
+        "kotlin" => plain("main.kt", "kotlinc", "kotlinc main.kt -include-runtime -d app.jar 2>&1 && exec java -jar app.jar")
+        "csharp" => plain("main.cs", "dotnet", "exec dotnet run main.cs")
+        "sql" => plain("main.sql", "sqlite3", "exec sqlite3 -batch -bail -header -box :memory: < main.sql")
+        _ => .None
+    }
+}
+
+pub fn can_run(item: infinitzoom.board.Item) -> bool {
+    item.kind is .Code && item.needs.is_empty() && !item.body.trim().is_empty() && recipe(item.language, item.body) is .Some(_)
+}
+
+pub fn status(outcome: Outcome, language: str) -> str {
+    if outcome.running { return "Running..." }
+    if outcome.code == MISSING { return "${infinitzoom.content.label_of(language)} isn't installed on ${infinitzoom.host.worded("this Mac")}" }
+    if outcome.code == TIMED_OUT { return "Stopped after 30 seconds" }
+    if outcome.code == TOO_MUCH { return "Stopped: too much output" }
+    if outcome.code == STOPPED { return "Stopped" }
+    if outcome.code != 0 { return "Ended with error ${outcome.code}" }
+    let tenths = std.f64.round(outcome.seconds * 10.0).to_u64()
+    "Done in ${tenths / 10}.${tenths % 10} s"
+}
+
+pub fn words(outcome: Outcome) -> str {
+    let shown = outcome.text.trim_end()
+    if shown.is_empty() && !outcome.running && outcome.code == 0 { return "It ran and printed nothing." }
+    if shown.len() <= KEPT_OUTPUT { return shown }
+    "${shown[0..shown.floor_char_boundary(KEPT_OUTPUT)]}\n..."
+}
+
+pub fn starter(language: str) -> Option<str> {
+    match language {
+        "javascript" => .Some(infinitzoom.content.STARTER_CODE)
+        "typescript" => .Some("function greet(name: string): string {\n  return `Hello, $${name}!`;\n}\n\nconsole.log(greet(\"world\"));\n")
+        "python" => .Some("def greet(name):\n    return f\"Hello, {name}!\"\n\nprint(greet(\"world\"))\n")
+        "blood" => .Some("pub fn main() fails { std.sys.IoError } {\n    provide { std.sys.Host } {\n        let name = \"world\"\n        std.sys.Stdio.write_out(\"Hello, $$name!\\n\")?\n    }\n}\n")
+        "shell" => .Some("name=world\necho \"Hello, $$name!\"\n")
+        "ruby" => .Some("def greet(name)\n  \"Hello, #{name}!\"\nend\n\nputs greet(\"world\")\n")
+        "swift" => .Some("func greet(_ name: String) -> String {\n    \"Hello, \\(name)!\"\n}\n\nprint(greet(\"world\"))\n")
+        "go" => .Some("package main\n\nimport \"fmt\"\n\nfunc main() {\n\tfmt.Println(\"Hello, world!\")\n}\n")
+        "rust" => .Some("fn main() {\n    let name = \"world\";\n    println!(\"Hello, {name}!\");\n}\n")
+        "c" => .Some("#include <stdio.h>\n\nint main(void) {\n    printf(\"Hello, %s!\\n\", \"world\");\n    return 0;\n}\n")
+        "sql" => .Some("create table plans (name, price);\ninsert into plans values ('Starter', 10), ('Pro', 25);\n\nselect * from plans where price > 5;\n")
+        _ => .None
+    }
+}
+
+pub fn is_starter(code: str) -> bool {
+    if code.trim().is_empty() { return true }
+    for language in infinitzoom.content.languages() { if starter(language.id) is .Some(known) { if known.trim() == code.trim() { return true } } }
+    false
+}

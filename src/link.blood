@@ -1,0 +1,85 @@
+namespace infinitzoom.link
+
+@derive(Eq, Show)
+pub enum Source {
+    Page(str)
+    Words(str)
+}
+
+pub fn read(text: str) -> Source {
+    let clean = text.trim()
+    if clean.is_empty() || has_space(clean) { return .Words(text.clone()) }
+    if clean.starts_with("https://") || clean.starts_with("http://") { return .Page(clean) }
+    if looks_like_host(clean) { return .Page("https://$clean") }
+    .Words(text.clone())
+}
+
+pub fn address(typed: str) -> Option<str> {
+    let clean = typed.trim()
+    if clean.is_empty() { return .None }
+    if read(clean) is .Page(url) { return .Some(url.clone()) }
+    if clean.starts_with("localhost") { return .Some("http://$clean") }
+    let search = "https://duckduckgo.com/?q="
+    std.url.encode_component(mut search, clean)
+    .Some(search)
+}
+
+pub fn site_name(url: str) -> str {
+    let start = (url.find("://") ?? 0) + (if url.contains("://") { 3 } else { 0 })
+    let rest = url[start..url.len()].clone()
+    let end = rest.find("/") ?? rest.len()
+    let host = rest[0..end].clone()
+    if host.starts_with("www.") { host[4..host.len()].clone() } else { host }
+}
+
+pub fn kind_of_file(path: str) -> Option<infinitzoom.board.Kind> {
+    let known = kind_of_media(path)
+    if known is .Some(_) { known } else { infinitzoom.content.kind_of_text_file(path) }
+}
+
+priv fn kind_of_media(path: str) -> Option<infinitzoom.board.Kind> {
+    let lower = std.text.ascii_lower_str(path)
+    for end in [".png", ".jpg", ".jpeg", ".gif", ".webp", ".heic", ".tiff", ".tif", ".bmp", ".svg", ".avif"] {
+        if lower.ends_with(end) { return .Some(.Image) }
+    }
+    for end in [".mp4", ".mov", ".m4v"] { if lower.ends_with(end) { return .Some(.Video) } }
+    if lower.ends_with(".pdf") { return .Some(.Document) }
+    .None
+}
+
+priv fn is_file_name(text: str) -> bool {
+    let lower = std.text.ascii_lower_str(text)
+    kind_of_media(text) is .Some(_) || lower.ends_with(".html") || lower.ends_with(".htm")
+}
+
+pub fn file_name(path: str) -> str {
+    let at: u64 = 0
+    for i in 0..path.len() { if path.byte(i) == '/' || (std.os.target() is .Windows && path.byte(i) == '\\') { at = i + 1 } }
+    path[at..path.len()].clone()
+}
+
+pub fn without_extension(name: str) -> str {
+    let end = name.len()
+    for i in 1..name.len() { if name.byte(i) == '.' { end = i } }
+    name[0..end].clone()
+}
+
+priv fn has_space(text: str) -> bool {
+    text.contains(" ") || text.contains("\n") || text.contains("\t")
+}
+
+priv fn looks_like_host(text: str) -> bool {
+    if text.starts_with("localhost:") || text.contains("@") { return false }
+    let end = text.find("/") ?? text.len()
+    let host = text[0..end].clone()
+    let labels = host.split(".")
+    if labels.len() < 2 { return false }
+    for label in labels { if label.is_empty() { return false } }
+    let last = labels[labels.len() - 1].clone()
+    if last.len() < 2 { return false }
+    for i in 0..last.len() {
+        let c = last.byte(i)
+        if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) { return false }
+    }
+    !is_file_name(text) || host.len() < text.len()
+}
