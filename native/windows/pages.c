@@ -1,4 +1,5 @@
 #include "win.h"
+#include "../shared/term.h"
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wunknown-pragmas"
 #include "vendor/WebView2.h"
@@ -13,6 +14,7 @@ enum { LOADED_TIMER = 1, SWAPPED_TIMER = 2, MOST_PAGES = 8 };
 #define CARD_HOST "cards.infinitzoom.example"
 
 static const IID WEB_THREE = {0xA0D6DF20, 0x3B92, 0x416D, {0xAA, 0x0C, 0x43, 0x7A, 0x9C, 0x72, 0x78, 0x57}};
+static const IID SETTINGS_THREE = {0xFDB5AB74, 0xAF33, 0x4854, {0x84, 0xF0, 0x0A, 0x63, 0x1D, 0xEB, 0x5E, 0xBA}};
 static const wchar_t *const RUN_BRIDGE = L"if(window===top)window.webkit={messageHandlers:{run:{postMessage:()=>chrome.webview.postMessage('run')}}}";
 static const wchar_t *const REST_SCRIPT = L"document.querySelectorAll('video,audio').forEach(m=>{if(!m.paused){m.izRested=true;m.pause()}})";
 static const wchar_t *const WAKE_SCRIPT = L"document.querySelectorAll('video,audio').forEach(m=>{if(m.izRested){m.izRested=false;m.play()}})";
@@ -28,6 +30,8 @@ typedef struct Page {
     uint64_t photo_token;
     uint64_t photo_side;
     bool live, loading, ready, asked;
+    bool terminal, shown;
+    IZTerm *term;
 } Page;
 
 typedef struct Handler {
@@ -111,8 +115,24 @@ static char *address_now(Page *page) {
     return address;
 }
 
+/* The terminal's page is handed over as text and is the only one its view may show. */
+static void show_terminal(Page *page) {
+    char *fonts = iz_font_folder(), *folder = iz_format("%s\\..\\terminal", fonts), *html = iz_term_page(folder);
+    wchar_t *wide = iz_wide(html);
+    page->shown = false;
+    ICoreWebView2_NavigateToString(page->web, wide);
+    free(wide);
+    free(html);
+    free(folder);
+    free(fonts);
+}
+
 static void navigate(Page *page) {
     if (!page->web) return;
+    if (page->terminal) {
+        show_terminal(page);
+        return;
+    }
     wchar_t *wide = iz_wide(page->address);
     page->loading = true;
     if (FAILED(ICoreWebView2_Navigate(page->web, wide))) page->loading = false;
@@ -260,9 +280,10 @@ static HRESULT STDMETHODCALLTYPE on_title(Handler *this, ICoreWebView2 *web, IUn
 CALLS(on_title);
 
 static HRESULT STDMETHODCALLTYPE on_new_window(Handler *this, ICoreWebView2 *web, ICoreWebView2NewWindowRequestedEventArgs *about) {
-    (void)this;
     LPWSTR wide = NULL;
     ICoreWebView2NewWindowRequestedEventArgs_put_Handled(about, TRUE);
+    Page *page = page_of(this->item);
+    if (page && page->terminal) return S_OK;
     if (SUCCEEDED(ICoreWebView2NewWindowRequestedEventArgs_get_Uri(about, &wide)) && wide) ICoreWebView2_Navigate(web, wide);
     CoTaskMemFree(wide);
     return S_OK;
@@ -271,8 +292,17 @@ CALLS(on_new_window);
 
 static HRESULT STDMETHODCALLTYPE on_message(Handler *this, ICoreWebView2 *web, ICoreWebView2WebMessageReceivedEventArgs *about) {
     (void)web;
-    (void)about;
     Page *page = page_of(this->item);
+    if (page && page->terminal) {
+        LPWSTR wide = NULL;
+        if (SUCCEEDED(ICoreWebView2WebMessageReceivedEventArgs_TryGetWebMessageAsString(about, &wide)) && wide) {
+            char *text = iz_narrow(wide);
+            iz_term_message(&page->term, page->item, text);
+            free(text);
+        }
+        CoTaskMemFree(wide);
+        return S_OK;
+    }
     if (!page || !page->source) return S_OK;
     iz_emit_at(IZ_RUN, this->item, 0, 0, 0, "");
     iz_focus_board();
@@ -280,10 +310,46 @@ static HRESULT STDMETHODCALLTYPE on_message(Handler *this, ICoreWebView2 *web, I
 }
 CALLS(on_message);
 
+static HRESULT STDMETHODCALLTYPE on_leaving(Handler *this, ICoreWebView2 *web, ICoreWebView2NavigationStartingEventArgs *about) {
+    (void)web;
+    Page *page = page_of(this->item);
+    if (!page || !page->terminal) return S_OK;
+    if (page->shown) ICoreWebView2NavigationStartingEventArgs_put_Cancel(about, TRUE);
+    page->shown = true;
+    return S_OK;
+}
+CALLS(on_leaving);
+
+typedef struct {
+    uint64_t item, serial;
+    char *script;
+} TermOutput;
+
+static void term_output(void *with) {
+    TermOutput *out = with;
+    Page *page = page_of(out->item);
+    if (page && page->terminal && iz_term_serial(page->term) == out->serial) execute_text(page, out->script);
+    free(out->script);
+    free(out);
+}
+
+void iz_term_post(uint64_t item, uint64_t serial, char *script) {
+    TermOutput *out = malloc(sizeof(TermOutput));
+    *out = (TermOutput){item, serial, script};
+    iz_on_main(term_output, out);
+}
+
 static HRESULT STDMETHODCALLTYPE on_crash(Handler *this, ICoreWebView2 *web, ICoreWebView2ProcessFailedEventArgs *about) {
-    (void)this;
+    Page *page = page_of(this->item);
     COREWEBVIEW2_PROCESS_FAILED_KIND kind;
-    if (SUCCEEDED(ICoreWebView2ProcessFailedEventArgs_get_ProcessFailedKind(about, &kind)) && kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED) ICoreWebView2_Reload(web);
+    if (SUCCEEDED(ICoreWebView2ProcessFailedEventArgs_get_ProcessFailedKind(about, &kind)) && kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED) {
+        if (page && page->terminal) {
+            iz_term_close(&page->term);
+            show_terminal(page);
+        } else {
+            ICoreWebView2_Reload(web);
+        }
+    }
     return S_OK;
 }
 CALLS(on_crash);
@@ -298,7 +364,14 @@ static HRESULT STDMETHODCALLTYPE on_key(Handler *this, ICoreWebView2Controller *
     if (!page || (kind != COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN && kind != COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN)) return S_OK;
     bool forced = GetKeyState(VK_CONTROL) < 0, arrow = key == VK_LEFT || key == VK_RIGHT, leaf = key == VK_PRIOR || key == VK_NEXT;
     bool steps = (forced && arrow) || (iz_is_presenting() && (leaf || (page->source && arrow)));
-    if (key == VK_ESCAPE) {
+    bool leaves = key == VK_ESCAPE;
+    /* A shell needs Escape and Ctrl+arrows, so a terminal is left with Shift+Escape. */
+    if (page->terminal) {
+        bool shifted = GetKeyState(VK_SHIFT) < 0;
+        leaves = leaves && shifted;
+        steps = iz_is_presenting() && leaf && !shifted;
+    }
+    if (leaves) {
         iz_focus_board();
         iz_emit_at(IZ_LEAVE, 0, 0, 0, 0, "");
     } else if (steps) {
@@ -361,6 +434,19 @@ static HRESULT STDMETHODCALLTYPE on_controller(Handler *this, HRESULT problem, I
     LEND(handler(&on_title_calls, page->item, NULL), ICoreWebView2_add_DocumentTitleChanged(page->web, it, &token));
     LEND(handler(&on_new_window_calls, page->item, NULL), ICoreWebView2_add_NewWindowRequested(page->web, it, &token));
     LEND(handler(&on_crash_calls, page->item, NULL), ICoreWebView2_add_ProcessFailed(page->web, it, &token));
+    if (page->terminal) {
+        ICoreWebView2Settings *settings = NULL;
+        ICoreWebView2Settings3 *keys = NULL;
+        LEND(handler(&on_leaving_calls, page->item, NULL), ICoreWebView2_add_NavigationStarting(page->web, it, &token));
+        /* Without this, Ctrl+R, Ctrl+P and F5 act on the browser instead of reaching the shell. */
+        if (SUCCEEDED(ICoreWebView2_get_Settings(page->web, &settings)) && settings) {
+            if (SUCCEEDED(ICoreWebView2Settings_QueryInterface(settings, &SETTINGS_THREE, (void **)&keys))) {
+                ICoreWebView2Settings3_put_AreBrowserAcceleratorKeysEnabled(keys, FALSE);
+                ICoreWebView2Settings3_Release(keys);
+            }
+            ICoreWebView2Settings_Release(settings);
+        }
+    }
     LEND(handler(&on_message_calls, page->item, NULL), ICoreWebView2_add_WebMessageReceived(page->web, it, &token));
     ICoreWebView2Controller_put_IsVisible(controller, TRUE);
     place(page);
@@ -433,6 +519,7 @@ static void drop_page(Page *page) {
     while (*at && *at != page) at = &(*at)->next;
     if (*at) *at = page->next;
     if (page->photo) iz_fail_pixels(page->photo_token);
+    iz_term_close(&page->term);
     if (page->controller) {
         ICoreWebView2Controller_Close(page->controller);
         ICoreWebView2Controller_Release(page->controller);
@@ -451,7 +538,7 @@ static void retire_oldest(void) {
     Page *oldest = NULL;
     for (Page *p = g_pages; p; p = p->next) {
         count++;
-        if (!p->live && (!oldest || p->used < oldest->used)) oldest = p;
+        if (!p->live && !p->terminal && (!oldest || p->used < oldest->used)) oldest = p;
     }
     if (count >= MOST_PAGES && oldest) drop_page(oldest);
 }
@@ -487,10 +574,10 @@ static char *card_address(const char *file, const char *media) {
 
 static bool is_path(const char *address) { return address[0] == '/' || address[0] == '\\' || (address[0] && address[1] == ':' && (address[2] == '\\' || address[2] == '/')); }
 
-static Page *open_page(uint64_t item, char *address, char *media, double w, double h) {
+static Page *open_page(uint64_t item, char *address, char *media, bool terminal, double w, double h) {
     retire_oldest();
     Page *page = calloc(1, sizeof(Page));
-    *page = (Page){.next = g_pages, .item = item, .address = address, .media = media, .w = w, .h = h, .zoom = 1};
+    *page = (Page){.next = g_pages, .item = item, .address = address, .media = media, .terminal = terminal, .w = w, .h = h, .zoom = 1};
     page->window = iz_owned_window(L"infinitZoomPage", hold_page, WS_EX_TOOLWINDOW, WS_POPUP | WS_CLIPCHILDREN, NULL);
     g_pages = page;
     place(page);
@@ -503,7 +590,7 @@ void iz_page_open(uint64_t item, const uint8_t *address, size_t len, double w, d
     Page *page = page_of(item);
     if (!page) {
         char *asked = iz_text(address, len);
-        page = open_page(item, is_path(asked) ? file_address(asked) : strdup(asked), NULL, w, h);
+        page = open_page(item, is_path(asked) ? file_address(asked) : strdup(asked), NULL, false, w, h);
         free(asked);
     }
     page->used = ++g_clock;
@@ -526,6 +613,12 @@ static void reload_card(Page *page) {
     if (page->web) LEND(handler(&on_scroll_known_calls, page->item, NULL), ICoreWebView2_ExecuteScript(page->web, L"window.scrollY", it));
 }
 
+void iz_term_open(uint64_t item, double w, double h) {
+    Page *page = page_of(item);
+    if (!page) page = open_page(item, strdup("about:blank"), NULL, true, w, h);
+    page->used = ++g_clock;
+}
+
 void iz_card_open(uint64_t item, const uint8_t *path, size_t len, const uint8_t *text, size_t text_len, double w, double h, uint64_t swap) {
     char *file = iz_text(path, len), *source = iz_text(text, text_len), *media = iz_media_of(file);
     Page *page = page_of(item);
@@ -534,7 +627,7 @@ void iz_card_open(uint64_t item, const uint8_t *path, size_t len, const uint8_t 
     bool strayed = page && page->web && !page->live && !page->loading && strcmp(now, page->address) != 0;
     if (!same) iz_write_card(file, media, source);
     if (!page) {
-        page = open_page(item, card_address(file, media), strdup(media), w, h);
+        page = open_page(item, card_address(file, media), strdup(media), false, w, h);
     } else if (swap && !same && !strayed && !page->loading && page->web) {
         char *script = iz_swap_script(source);
         execute_text(page, script);

@@ -7,7 +7,7 @@ pub const GAP: f64 = 80.0
 priv const HISTORY: u64 = 100
 
 @derive(Copy, Eq, Show, std.Json)
-pub enum Kind { Note, Section, Image, Video, Website, Document, Html, Code, Markdown }
+pub enum Kind { Note, Section, Image, Video, Website, Document, Html, Code, Markdown, Terminal }
 
 @derive(Eq, Show, std.Json)
 pub struct Item {
@@ -47,10 +47,11 @@ pub fn Kind.label(k: Kind) -> str {
         .Html => "HTML"
         .Code => "Code"
         .Markdown => "Markdown"
+        .Terminal => "Terminal"
     }
 }
 
-pub fn Kind.is_page(k: Kind) -> bool { k is .Website | .Document || k.is_written() }
+pub fn Kind.is_page(k: Kind) -> bool { k is .Website | .Document | .Terminal || k.is_written() }
 pub fn Kind.is_written(k: Kind) -> bool { k is .Html | .Code | .Markdown }
 pub fn Kind.keeps_shape(k: Kind) -> bool { k is .Image | .Video }
 

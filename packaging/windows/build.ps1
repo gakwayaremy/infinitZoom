@@ -103,6 +103,19 @@ function Set-Windowed([string]$program) {
     [System.IO.File]::WriteAllBytes($program, $bytes)
 }
 
+# Without this Blood targets recent processors, and the app crashes at startup on
+# PCs from before about 2013.
+if (-not $env:BLOOD_CPU) { $env:BLOOD_CPU = 'generic' }
+
+# Blood needs clang. Use the one Visual Studio ships when none is on PATH.
+if (-not $env:BLOOD_CC -and -not (Get-Command clang.exe -ErrorAction SilentlyContinue)) {
+    $where = "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe"
+    if (Test-Path $where) {
+        $clang = & $where -latest -products * -find 'VC/Tools/Llvm/x64/bin/clang.exe' | Select-Object -First 1
+        if ($clang) { $env:BLOOD_CC = $clang }
+    }
+}
+
 New-Item -ItemType Directory -Force $build | Out-Null
 $loader = Get-Loader
 Push-Location $root
@@ -114,7 +127,7 @@ try {
 }
 
 if (Test-Path $app) { Remove-Item -Recurse -Force $app }
-New-Item -ItemType Directory -Force "$app/fonts", "$app/licenses" | Out-Null
+New-Item -ItemType Directory -Force "$app/fonts", "$app/licenses", "$app/terminal" | Out-Null
 $pictures = @(New-Icon (Join-Path $root 'assets/icon/icon.png'))
 [System.IO.File]::WriteAllBytes("$build/infinitZoom.ico", (New-IconIndex $pictures $true))
 Copy-Item "$build/infinitZoom.exe" "$app/infinitZoom.exe"
@@ -122,6 +135,7 @@ Add-Resources "$app/infinitZoom.exe" $pictures
 Copy-Item "$app/infinitZoom.exe" "$app/infinitZoom.com"
 Set-Windowed "$app/infinitZoom.exe"
 Copy-Item "$root/assets/fonts/*" "$app/fonts/"
+Copy-Item "$root/assets/terminal/*" "$app/terminal/"
 Copy-Item "$root/assets/licenses/*" "$app/licenses/"
 Copy-Item "$loader/build/native/$Arch/WebView2Loader.dll" $app
 Copy-Item "$loader/LICENSE.txt" "$app/licenses/WebView2.txt"

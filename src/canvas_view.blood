@@ -70,6 +70,7 @@ priv fn draw_item(a: infinitzoom.app.App, i: u64, view: infinitzoom.camera.Viewp
             .Image | .Video => draw_picture(a, item, r, mut v)
             .Website | .Document => draw_page(a, item, r, mut v)
             .Html | .Code | .Markdown => draw_written(a, item, r, mut v)
+            .Terminal => draw_terminal(a, item, r, mut v)
         }
     }
 }
@@ -229,6 +230,14 @@ priv fn draw_page(a: infinitzoom.app.App, item: infinitzoom.board.Item, r: infin
         } else if !live {
             placeholder("Opening ${item.heading()}", sheet, mut v)
         }
+    }
+}
+
+priv fn draw_terminal(a: infinitzoom.app.App, item: infinitzoom.board.Item, r: infinitzoom.camera.Area, mut v: ui.View<infinitzoom.app.Msg>) {
+    let radius = (infinitzoom.app.CARD_RADIUS * a.camera.zoom).to_f32()
+    let frame = v.style(ui.Style { bg: .Some(infinitzoom.look.color(infinitzoom.look.PANEL)), radius, clip_children: true })
+    v.stack("terminal", ui.Box { w: px(r.w), h: px(r.h), style: frame }) { mut v =>
+        placeholder(item.heading(), r, mut v)
     }
 }
 

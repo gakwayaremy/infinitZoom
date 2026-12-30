@@ -164,6 +164,21 @@ char *iz_program_folder(void) {
     return folder;
 }
 
+/* Starts the app again, drawing with Windows' software renderer. Only tried once. */
+uint64_t iz_retry_in_software(void) {
+    if (GetEnvironmentVariableW(L"BLOOD_UI_FORCE_WARP", NULL, 0)) return 0;
+    wchar_t program[32768];
+    DWORD len = GetModuleFileNameW(NULL, program, 32768);
+    if (!len || len >= 32768) return 0;
+    SetEnvironmentVariableW(L"BLOOD_UI_FORCE_WARP", L"1");
+    STARTUPINFOW start = {.cb = sizeof(start)};
+    PROCESS_INFORMATION again = {0};
+    if (!CreateProcessW(program, NULL, NULL, NULL, FALSE, 0, NULL, NULL, &start, &again)) return 0;
+    CloseHandle(again.hThread);
+    CloseHandle(again.hProcess);
+    return 1;
+}
+
 char *iz_font_folder(void) {
     char *folder = iz_program_folder(), *fonts = iz_format("%s\\fonts", folder);
     free(folder);

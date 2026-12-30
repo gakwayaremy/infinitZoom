@@ -12,9 +12,10 @@ for arch in arm64 x64; do
 done
 lipo -create build/infinitzoom-arm64 build/infinitzoom-x64 -output build/infinitzoom-release
 /bin/rm -rf "$app"
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/fonts" "$app/Contents/Resources/licenses"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/fonts" "$app/Contents/Resources/licenses" "$app/Contents/Resources/terminal"
 cp build/infinitzoom-release "$app/Contents/MacOS/infinitZoom"
 cp assets/fonts/* "$app/Contents/Resources/fonts/"
+cp assets/terminal/* "$app/Contents/Resources/terminal/"
 cp assets/licenses/* "$app/Contents/Resources/licenses/"
 cp packaging/macos/Credits.html "$app/Contents/Resources/"
 for size in 16 32 128 256 512; do

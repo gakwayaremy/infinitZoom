@@ -1,0 +1,63 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<style>/*XTERM_CSS*/</style>
+<style>
+html, body { margin: 0; height: 100%; overflow: hidden; background: #161616; }
+#box { position: absolute; inset: 14px 8px 10px 16px; }
+</style>
+</head>
+<body>
+<div id="box"></div>
+<script>/*XTERM_JS*/</script>
+<script>/*FIT_JS*/</script>
+<script>
+const windows = !!window.chrome?.webview;
+const send = text => windows ? chrome.webview.postMessage(text) : window.webkit.messageHandlers.term.postMessage(text);
+const term = new Terminal({
+    fontFamily: 'Menlo, "Cascadia Mono", Consolas, "DejaVu Sans Mono", "Liberation Mono", monospace',
+    fontSize: 16, scrollback: 5000, cursorBlink: true, macOptionIsMeta: true,
+    theme: { background: '#161616', foreground: '#e8e8e8' }
+});
+const fit = new FitAddon.FitAddon();
+term.loadAddon(fit);
+term.open(document.getElementById('box'));
+
+const code = text => btoa(Array.from(new TextEncoder().encode(text), b => String.fromCharCode(b)).join(''));
+let over = false;
+term.onData(text => {
+    if (!over) send('d' + code(text));
+    else if (text === '\r') { over = false; term.reset(); send('n'); }
+});
+term.onBinary(text => send('d' + btoa(text)));
+term.onResize(({ cols, rows }) => send('r' + cols + ',' + rows));
+window.izOut = data => {
+    const bytes = Uint8Array.from(atob(data), c => c.charCodeAt(0));
+    term.write(bytes, () => send('a' + bytes.length));
+};
+window.izExit = () => { over = true; term.write('\r\n\x1b[90mThe shell has ended. Press Return to start a new one.\x1b[0m\r\n'); };
+
+// Ctrl+C belongs to the shell, so copying takes Shift as well. Windows terminals
+// also copy with Ctrl+C when something is selected, and paste with Ctrl+V.
+term.attachCustomKeyEventHandler(e => {
+    if (e.type !== 'keydown' || !e.ctrlKey || e.altKey) return true;
+    if (e.code === 'KeyC' && (e.shiftKey || windows && term.hasSelection())) {
+        document.execCommand('copy');
+        term.clearSelection();
+        e.preventDefault();
+        return false;
+    }
+    return !(windows && e.code === 'KeyV');
+});
+
+const settle = () => { const size = fit.proposeDimensions(); if (size && size.cols > 10 && size.rows > 3) fit.fit(); };
+new ResizeObserver(settle).observe(document.getElementById('box'));
+settle();
+send('r' + term.cols + ',' + term.rows);
+addEventListener('focus', () => term.focus());
+term.focus();
+</script>
+</body>
+</html>

@@ -6,6 +6,7 @@
 #include <oleidl.h>
 #include <shlobj.h>
 #include <shobjidl.h>
+#include <richedit.h>
 #include <richole.h>
 #include <tom.h>
 #include <wincodec.h>

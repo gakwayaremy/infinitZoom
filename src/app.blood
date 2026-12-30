@@ -33,7 +33,7 @@ priv const OPENING_NS: u64 = 12_000_000_000
 priv const OPEN_AT_ONCE: u64 = 4
 
 @derive(Copy, Eq, Show)
-pub enum Tool { Note, Section, Files, Website }
+pub enum Tool { Note, Section, Files, Website, Terminal }
 
 @derive(Eq, Show)
 pub enum Panel { Closed, Boards, Address, Record, Agents }
@@ -331,7 +331,7 @@ pub fn App.wait_ms(a: App) -> u64 {
 
 pub fn page_area(item: infinitzoom.board.Item) -> infinitzoom.camera.Area {
     let area = item.area
-    if item.kind.is_written() { return area }
+    if item.kind.is_written() || item.kind is .Terminal { return area }
     infinitzoom.camera.Area { x: area.x, y: area.y + PAGE_BAR, w: area.w, h: area.h - PAGE_BAR }
 }
 
@@ -553,7 +553,8 @@ pub fn App.save_now(mut a: App) needs { std.sys.Fs } {
 priv fn App.depart(mut a: App, to: infinitzoom.camera.Camera, focus: Option<u64>) needs { infinitzoom.stage.Stage } {
     a.end_edit()
     if a.live_page is .Some(page) {
-        if focus == .Some(page) && a.journey is .None {
+        // A terminal is never photographed, so nothing typed in it is saved to disk.
+        if a.is_terminal(page) || focus == .Some(page) && a.journey is .None {
             a.launch(to, focus)
             return
         }
@@ -572,8 +573,13 @@ priv fn App.mark_time(mut a: App) needs { infinitzoom.stage.Stage } {
     a.marks.push(infinitzoom.timeline.Mark { at: infinitzoom.stage.Stage.record_time(), item: id, title: item.heading() })
 }
 
+priv fn App.is_terminal(a: App, id: u64) -> bool {
+    if a.board.item(id) is .Some(item) { item.kind is .Terminal } else { false }
+}
+
 priv fn App.photograph(mut a: App, page: u64) -> u64 needs { infinitzoom.stage.Stage } {
     let token = a.token()
+    if a.is_terminal(page) { return token }
     a.wanted.insert(token, Wanted { item: page, large: true })
     let path = a.media(a.photo_name(page))
     infinitzoom.stage.Stage.page_photo(page, std.bytes.of_str(path), LARGE_SIDE, token)
@@ -614,6 +620,10 @@ priv fn App.wake_page(a: App, id: u64) needs { infinitzoom.stage.Stage } {
     let .Some(item) = a.board.item(id) else { return }
     if !item.kind.is_page() { return }
     let page = page_area(item)
+    if item.kind is .Terminal {
+        infinitzoom.stage.Stage.term_open(id, page.w, page.h)
+        return
+    }
     if item.kind.is_written() {
         let place = if item.folder.is_empty() { "card-$id.html" } else { std.path.join(item.folder, "card-$id.html") }
         infinitzoom.stage.Stage.card_open(id, std.bytes.of_str(a.media(place)), std.bytes.of_str(infinitzoom.content.page(item, a.outcomes.lookup(id))), page.w, page.h, if item.kind is .Code { 1 } else { 0 })
@@ -937,7 +947,7 @@ pub fn App.place_natives(mut a: App) needs { infinitzoom.stage.Stage } {
     if a.live_page is .Some(id) {
         if a.board.item(id) is .Some(item) {
             let r = a.camera.to_screen(view, page_area(item))
-            infinitzoom.stage.Stage.page_show(id, r.x, r.y, r.w, r.h, a.camera.zoom, if item.kind.is_written() { CARD_RADIUS * a.camera.zoom } else { 0.0 })
+            infinitzoom.stage.Stage.page_show(id, r.x, r.y, r.w, r.h, a.camera.zoom, if item.kind.is_written() || item.kind is .Terminal { CARD_RADIUS * a.camera.zoom } else { 0.0 })
         }
     }
     if a.editing is .Some(id) {
@@ -1238,6 +1248,13 @@ priv fn App.add_section(mut a: App) needs { infinitzoom.stage.Stage } {
     a.fly_to(id)
 }
 
+priv fn App.add_terminal(mut a: App) needs { infinitzoom.stage.Stage } {
+    a.checkpoint()
+    let id = a.board.add(.Terminal, a.spot(960.0, 600.0, -1.0, -1.0), "", "")
+    a.touch()
+    a.fly_to(id)
+}
+
 pub fn App.add_page(mut a: App, url: str, x: f64, y: f64) needs { infinitzoom.stage.Stage } {
     a.checkpoint()
     let id = a.board.add(.Website, a.spot(1280.0, 800.0 + PAGE_BAR, x, y), infinitzoom.link.site_name(url), url)
@@ -1458,6 +1475,7 @@ pub fn App.prepare(mut a: App) needs { infinitzoom.stage.Stage } {
         if !seen.overlaps(window) { continue }
         if kind is .Note { a.measure_note(id); a.paint_words(id); continue }
         if kind is .Section { a.measure_section(id); a.paint_words(id); continue }
+        if kind is .Terminal { continue }
         let picture = a.pictures.lookup(id) ?? Picture {}
         if picture.missing { continue }
         let sharp = seen.w * 2.0 > SMALL_SIDE.to_f64() * 1.1 && !flying && !kind.is_page()
@@ -1906,6 +1924,7 @@ pub fn App.update(mut a: App, move msg: Msg) needs { std.sys.Fs, infinitzoom.sta
             .Section => a.add_section()
             .Files => infinitzoom.stage.Stage.pick_files()
             .Website => if a.panel is .Address { a.panel = .Closed } else { a.open_address() }
+            .Terminal => a.add_terminal()
         }
         .FlyTo(id) => a.fly_to(id)
         .Step(forward) => a.step(forward)

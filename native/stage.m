@@ -9,6 +9,7 @@
 #import <copyfile.h>
 #import <pthread.h>
 #import "stage.h"
+#include "shared/term.h"
 
 extern uint64_t blood_ui_post_event(uint64_t host, uint64_t kind, uint64_t mods, int64_t a, int64_t b);
 
@@ -54,7 +55,8 @@ static const double kBulletWidth = 24;
 @property uint64_t used;
 @property double scrolled;
 @property NSUInteger drawn;
-@property BOOL live;
+@property BOOL live, terminal;
+@property IZTerm *term;
 @end
 @implementation IZPage
 @end
@@ -234,6 +236,8 @@ static IZPage *page_for_view(WKWebView *view, uint64_t *item) {
     return nil;
 }
 
+static NSString *terminal_page(void);
+
 @interface IZDelegate : NSObject <WKNavigationDelegate, WKUIDelegate, NSTextViewDelegate>
 @end
 @implementation IZDelegate
@@ -267,7 +271,24 @@ static IZPage *page_for_view(WKWebView *view, uint64_t *item) {
     [view loadHTMLString:page baseURL:nil];
 }
 - (void)webViewWebContentProcessDidTerminate:(WKWebView *)view {
+    uint64_t item = 0;
+    IZPage *page = page_for_view(view, &item);
+    if (page.terminal) {
+        IZTerm *term = page.term;
+        iz_term_close(&term);
+        page.term = term;
+        [view loadHTMLString:terminal_page() baseURL:nil];
+        return;
+    }
     [view reload];
+}
+/* The terminal page is the only thing its view may show. */
+- (void)webView:(WKWebView *)view
+    decidePolicyForNavigationAction:(WKNavigationAction *)action
+                    decisionHandler:(void (^)(WKNavigationActionPolicy))decide {
+    uint64_t item = 0;
+    BOOL kept = page_for_view(view, &item).terminal && ![action.request.URL.absoluteString isEqualToString:@"about:blank"];
+    decide(kept ? WKNavigationActionPolicyCancel : WKNavigationActionPolicyAllow);
 }
 - (WKWebView *)webView:(WKWebView *)view
     createWebViewWithConfiguration:(WKWebViewConfiguration *)configuration
@@ -336,17 +357,36 @@ static NSEvent *watch_event(NSEvent *e) {
     }
     if (e.type != NSEventTypeKeyDown) return e;
     NSResponder *first = g_window.firstResponder;
-    BOOL in_page = NO, in_card = NO;
+    BOOL in_page = NO, in_card = NO, in_terminal = NO;
     if ([first isKindOfClass:NSView.class]) {
         for (NSNumber *key in g_pages) {
             IZPage *page = g_pages[key];
             if (!page.live || ![(NSView *)first isDescendantOf:page.view]) continue;
             in_page = YES;
             in_card = page.source != nil;
+            in_terminal = page.terminal;
         }
     }
     BOOL in_note = g_note != nil && first == (NSResponder *)g_note;
     if (!in_page && !in_note) return e;
+    /* A shell needs Escape and its own editing keys, so a terminal is left with Shift Escape. */
+    if (in_terminal) {
+        NSEventModifierFlags held = e.modifierFlags;
+        if (e.keyCode == 53 && (held & NSEventModifierFlagShift)) {
+            emit(IZ_LEAVE, 0, @"");
+            return nil;
+        }
+        if (g_presenting && (e.keyCode == 121 || e.keyCode == 116) && !(held & NSEventModifierFlagShift)) {
+            emit_at(IZ_STEP, 0, 0, 0, e.keyCode == 121 ? 1 : -1, @"");
+            return nil;
+        }
+        NSString *letter = e.charactersIgnoringModifiers.lowercaseString;
+        if (held & NSEventModifierFlagCommand) {
+            if ([letter isEqualToString:@"c"] && [NSApp sendAction:@selector(copy:) to:nil from:nil]) return nil;
+            if ([letter isEqualToString:@"v"] && [NSApp sendAction:@selector(paste:) to:nil from:nil]) return nil;
+        }
+        return e;
+    }
     if (e.keyCode == 53) {
         if (in_note) {
             focus_canvas();
@@ -627,7 +667,7 @@ static void retire_oldest_page(void) {
     if (g_pages.count < 8) return;
     NSNumber *oldest = nil;
     for (NSNumber *key in g_pages) {
-        if (g_pages[key].live) continue;
+        if (g_pages[key].live || g_pages[key].terminal) continue;
         if (!oldest || g_pages[key].used < g_pages[oldest].used) oldest = key;
     }
     if (!oldest) return;
@@ -647,6 +687,34 @@ static void retire_oldest_page(void) {
     focus_canvas();
 }
 @end
+
+@interface IZTermListener : NSObject <WKScriptMessageHandler>
+@end
+@implementation IZTermListener
+- (void)userContentController:(WKUserContentController *)controller didReceiveScriptMessage:(WKScriptMessage *)message {
+    uint64_t item = 0;
+    IZPage *page = page_for_view(message.webView, &item);
+    if (!page.terminal || !message.frameInfo.mainFrame || ![message.body isKindOfClass:NSString.class]) return;
+    IZTerm *term = page.term;
+    iz_term_message(&term, item, [message.body UTF8String]);
+    page.term = term;
+}
+@end
+
+void iz_term_post(uint64_t item, uint64_t serial, char *script) {
+    NSString *code = [NSString stringWithUTF8String:script];
+    free(script);
+    dispatch_async(dispatch_get_main_queue(), ^{
+        IZPage *page = g_pages[@(item)];
+        if (page.terminal && iz_term_serial(page.term) == serial) [page.view evaluateJavaScript:code completionHandler:nil];
+    });
+}
+
+static void end_terminal(IZPage *page) {
+    IZTerm *term = page.term;
+    iz_term_close(&term);
+    page.term = term;
+}
 
 static IZPage *open_page(uint64_t item, NSString *address, NSURL *readable, double w, double h) {
     IZPage *page = g_pages[@(item)];
@@ -680,6 +748,37 @@ static IZPage *open_page(uint64_t item, NSString *address, NSURL *readable, doub
 
 void iz_page_open(uint64_t item, const uint8_t *address, size_t len, double w, double h) {
     IZPage *page = open_page(item, text_from(address, len), nil, w, h);
+    page.used = ++g_clock;
+}
+
+static NSURL *font_source(void);
+
+static NSString *terminal_page(void) {
+    NSURL *folder = [font_source().URLByDeletingLastPathComponent URLByAppendingPathComponent:@"terminal"];
+    char *html = iz_term_page(folder.fileSystemRepresentation);
+    NSString *page = [NSString stringWithUTF8String:html];
+    free(html);
+    return page;
+}
+
+void iz_term_open(uint64_t item, double w, double h) {
+    IZPage *page = g_pages[@(item)];
+    if (!page) {
+        retire_oldest_page();
+        WKWebViewConfiguration *setup = [WKWebViewConfiguration new];
+        [setup.userContentController addScriptMessageHandler:[IZTermListener new] name:@"term"];
+        WKWebView *view = [[WKWebView alloc] initWithFrame:root_rect(0, 0, w, h) configuration:setup];
+        view.navigationDelegate = g_delegate;
+        view.UIDelegate = g_delegate;
+        view.wantsLayer = YES;
+        view.layer.masksToBounds = YES;
+        page = [IZPage new];
+        page.view = view;
+        page.terminal = YES;
+        g_pages[@(item)] = page;
+        [g_window.contentView addSubview:view positioned:NSWindowBelow relativeTo:canvas_view()];
+        [view loadHTMLString:terminal_page() baseURL:nil];
+    }
     page.used = ++g_clock;
 }
 
@@ -822,6 +921,7 @@ void iz_page_close(uint64_t item) {
     IZPage *page = g_pages[@(item)];
     if (!page) return;
     BOOL live = page.live;
+    end_terminal(page);
     [page.view stopLoading];
     page.view.navigationDelegate = nil;
     [page.view removeFromSuperview];
@@ -1041,6 +1141,9 @@ void iz_note_open(uint64_t item, const uint8_t *text, size_t len, uint64_t ink, 
     [g_window makeFirstResponder:view];
     [view setSelectedRange:NSMakeRange(view.string.length, 0)];
 }
+
+/* Only Windows has a software renderer to fall back to. */
+uint64_t iz_retry_in_software(void) { return 0; }
 
 uint64_t iz_resources(uint8_t *out, size_t cap) {
     NSString *bundled = [NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:@"fonts"];

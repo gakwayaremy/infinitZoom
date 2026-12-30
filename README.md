@@ -1,8 +1,8 @@
 # infinitZoom
 
-A canvas for people who teach on video. Put your images, videos, PDFs, websites, HTML designs, code and notes on one big board, then click anything to fly to it while you record.
+A canvas for people who teach on video. Put your images, videos, PDFs, websites, HTML designs, code, terminals and notes on one big board, then click anything to fly to it while you record.
 
-It's written in [Blood](https://github.com/anomalyco/blood) and runs on macOS 15 or later and on Linux. The Windows version is written but nobody has run it on a real PC yet; see [Windows](#windows).
+It's written in [Blood](https://github.com/anomalyco/blood) and runs on macOS 15 or later and on Linux. It also builds for Windows, which has had much less testing; see [Windows](#windows).
 
 ## Run it
 
@@ -24,15 +24,15 @@ scripts/make-linux.sh
 You need Docker, and the script works from a Mac too. It puts a `.deb`, an `.rpm` and a `.tar.gz` in `dist/linux`, built for the processor you're on. Add `x86_64` or `arm64` to choose one.
 
 ```
-sudo apt install ./dist/linux/infinitzoom_0.0.1_amd64.deb
-sudo dnf install ./dist/linux/infinitzoom-0.0.1-1.x86_64.rpm
+sudo apt install ./dist/linux/infinitzoom_0.0.6_amd64.deb
+sudo dnf install ./dist/linux/infinitzoom-0.0.6-1.x86_64.rpm
 ```
 
 It needs glibc 2.38, so Ubuntu 24.04, Fedora 39 or anything newer. The archive runs from wherever you unpack it, but you have to install GTK 3, WebKitGTK 4.1 and GStreamer yourself. Recording needs an H.264 encoder: `gstreamer1.0-plugins-ugly` on Ubuntu, `gstreamer1-plugin-openh264` on Fedora. On a Wayland desktop the app runs through XWayland.
 
 ### Windows
 
-On a Windows 10 (2004 or later) or Windows 11 PC, install Blood 0.0.27 and Visual Studio's C++ build tools with the Windows SDK. Then run:
+On a Windows 10 (2004 or later) or Windows 11 PC, install Blood 0.0.27 and Visual Studio's C++ build tools with the Windows SDK and the Clang component. Then run:
 
 ```
 powershell -ExecutionPolicy Bypass -File packaging/windows/build.ps1
@@ -40,7 +40,7 @@ powershell -ExecutionPolicy Bypass -File packaging/windows/build.ps1
 
 This writes a zip to `dist`. If Inno Setup's `ISCC.exe` is on your PATH you get an installer as well. Add `-Arch arm64` for an ARM PC.
 
-The C code compiles, and parts of it have run under Wine: text, pictures, running code, the clipboard and the panels. Websites, the camera, sound and recording have never been tried on Windows, and neither have the build script and the installer. Expect to fix things on the first build.
+Windows is the least tested version. It has been built and started on a Windows 10 PC, but the camera, sound and recording have never been tried there. On a graphics card too old to draw the board, the app restarts itself and draws in software, which is slower.
 
 ### What's different off the Mac
 
@@ -85,6 +85,16 @@ JavaScript, SQL and shell work on any Mac. Elsewhere they need Node, SQLite and,
 Each run starts in an empty temporary folder and stops after 30 seconds, or when it prints too much. Programs can't ask for typed input. They aren't sandboxed: they can do anything you could do in a terminal, so read code you didn't write before you run it. AI agents can write code cards but have no tool to run them.
 
 Press M for a Markdown page with headings, lists, quotes, links and fenced code. Tables work too, and a dropped CSV file turns into one. The HTML button in the toolbar has all of these.
+
+## Use a terminal
+
+Click Terminal in the toolbar to put a shell on the board. It's your own shell, started in your home folder, so your usual programs and settings are there. Fly to the card and click it to type. Each card is a separate session.
+
+The shell keeps running while you move around the board. It ends when you delete the card, switch boards or quit. After `exit`, press Return for a new one.
+
+The keyboard belongs to the shell, Escape included. Press Shift Escape to leave. While you present, Page Up and Page Down still step between cards. Copy with Cmd C and paste with Cmd V on a Mac; on Linux use Ctrl Shift C and Ctrl Shift V.
+
+Nothing from a terminal is saved with the board, so a card you've flown away from shows only its name. Commands can do anything you could do in any other terminal, and whatever is on screen appears in your recordings. AI agents have no tool to type in it.
 
 ## Plan it
 
@@ -197,6 +207,7 @@ The version number for every package comes from `VERSION` in `src/wire.blood`.
 - `native/studio.m` holds the camera, recorder, laser, pen, spotlight and script panel
 - `src/guide.blood` decides what the presenter outline shows, and `native/guide.m` draws it on a Mac
 - `native/grade.m` crops and colors each camera frame, `native/controls.m` shows the menus, the sliders and the source editor
+- `native/shared/term.c` runs the shell behind a terminal card, and `assets/terminal` draws it with [xterm.js](https://xtermjs.org)
 - `native/join.m` joins takes, `native/captions.m` listens to your voice, `native/bridge.m` is the socket agents use
 - `native/linux` and `native/windows` do the same jobs as the Mac files above, and `native/shared` has the C code both of them use
 - `src/host.blood` decides what each system can do and what it calls things, with tests in `host_tests.blood`

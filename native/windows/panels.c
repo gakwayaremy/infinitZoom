@@ -774,7 +774,7 @@ typedef struct {
 
 static struct {
     HWND window, title, place, list, buttons[GUIDE_BUTTONS];
-    HFONT head, section, body, small;
+    HFONT head, section, body, fine;
     Stop *stops;
     int count, filled, here;
     bool on[GUIDE_BUTTONS];
@@ -875,14 +875,14 @@ static void make_guide(void) {
     replace_font(&g_guide.head, true, 18);
     replace_font(&g_guide.section, true, 14.5);
     replace_font(&g_guide.body, false, 14);
-    replace_font(&g_guide.small, false, 13);
+    replace_font(&g_guide.fine, false, 13);
     g_guide.title = guide_child(L"STATIC", SS_NOPREFIX | SS_ENDELLIPSIS, g_guide.head);
-    g_guide.place = guide_child(L"STATIC", SS_NOPREFIX | SS_ENDELLIPSIS, g_guide.small);
+    g_guide.place = guide_child(L"STATIC", SS_NOPREFIX | SS_ENDELLIPSIS, g_guide.fine);
     g_guide.list = guide_child(L"LISTBOX", LBS_OWNERDRAWFIXED | LBS_NOINTEGRALHEIGHT | WS_VSCROLL, g_guide.body);
     SendMessageW(g_guide.list, LB_SETITEMHEIGHT, 0, px(GUIDE_ROW));
     SetWindowTheme(g_guide.list, L"DarkMode_Explorer", NULL);
     SetWindowSubclass(g_guide.list, watch_stops, 1, 0);
-    for (int i = 0; i < GUIDE_BUTTONS; i++) g_guide.buttons[i] = guide_child(L"BUTTON", BS_OWNERDRAW, g_guide.small);
+    for (int i = 0; i < GUIDE_BUTTONS; i++) g_guide.buttons[i] = guide_child(L"BUTTON", BS_OWNERDRAW, g_guide.fine);
     lay_guide();
     RECT room = iz_screen_area(iz_board(), true), mine;
     GetWindowRect(g_guide.window, &mine);

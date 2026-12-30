@@ -158,6 +158,7 @@ priv fn draw_tools(a: infinitzoom.app.App, mut v: ui.View<infinitzoom.app.Msg>) 
             adder(mut v, tight, "files", "photo.on.rectangle", "Media", .Use(.Files))
             adder(mut v, tight, "site", "globe", "Website", .Use(.Website))
             adder(mut v, tight, "create", "chevron.left.forwardslash.chevron.right", "HTML", .CreateMenu)
+            adder(mut v, tight, "term", "terminal", "Terminal", .Use(.Terminal))
             adder(mut v, tight, "section", "rectangle.dashed", "Section", .Use(.Section))
             divider(mut v, "d1")
             tool(mut v, "record", "record.circle", "Record", false, .ToggleRecordPanel)
@@ -345,6 +346,7 @@ priv fn kind_icon(kind: infinitzoom.board.Kind) -> str {
         .Html => "macwindow"
         .Code => "chevron.left.forwardslash.chevron.right"
         .Markdown => "text.alignleft"
+        .Terminal => "terminal"
     }
 }
 
@@ -430,7 +432,7 @@ priv fn draw_item_bar(a: infinitzoom.app.App, mut v: ui.View<infinitzoom.app.Msg
     let title = v.style(ui.Style { pad: ui.Insets.xy(8.0, 6.0), radius: 7.0, bg: .Some(infinitzoom.look.color(infinitzoom.look.STAGE)), ..infinitzoom.look.words(13.5, infinitzoom.look.FACE_BODY, infinitzoom.look.INK) })
     v.col("item-place", ui.Box { w: fixed(middle.to_f32() * 2.0), h: .Hug, align: .Center, style: place }) { mut v =>
         v.row("item-bar", ui.Box { w: .Hug, h: fixed(46.0), align: .Center, gap: 2.0, style: bar }) { mut v =>
-            if a.live_page == .Some(id) && !item.kind.is_written() {
+            if a.live_page == .Some(id) && !item.kind.is_written() && !(item.kind is .Terminal) {
                 icon_tool(mut v, "back", "chevron.left", "Page back", infinitzoom.look.INK, .PageAction(0))
                 icon_tool(mut v, "next", "chevron.right", "Page forward", infinitzoom.look.INK, .PageAction(1))
                 icon_tool(mut v, "reload", "arrow.clockwise", "Reload", infinitzoom.look.INK, .PageAction(2))

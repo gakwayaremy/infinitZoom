@@ -13,14 +13,17 @@ name="infinitZoom-$version-linux-$machine"
 
 cp -r "$source/src" "$source/native" "$source/assets" "$source/package.blood" "$source/package.lock" "$work/"
 cd "$work"
+# Without this Blood targets recent processors, and the app crashes at startup on older PCs.
+export BLOOD_CPU="${BLOOD_CPU:-generic}"
 blood build infinitzoom.main --release -o "$work/infinitZoom" </dev/null
 
-mkdir -p "$home/fonts" "$home/licenses" "$stage/usr/bin" "$stage/usr/share/applications"
+mkdir -p "$home/fonts" "$home/licenses" "$home/terminal" "$stage/usr/bin" "$stage/usr/share/applications"
 install -m 755 "$work/infinitZoom" "$home/infinitZoom"
 install -m 644 "$(ldd "$work/infinitZoom" | awk '/libwgpu_native/ {print $3}')" "$home/libwgpu_native.so"
 strip --strip-unneeded "$home/libwgpu_native.so"
 patchelf --set-rpath '$ORIGIN' "$home/infinitZoom"
 install -m 644 assets/fonts/* "$home/fonts/"
+install -m 644 assets/terminal/* "$home/terminal/"
 install -m 644 assets/licenses/* "$home/licenses/"
 ln -s ../lib/infinitzoom/infinitZoom "$stage/usr/bin/infinitzoom"
 install -m 644 "$source/packaging/linux/infinitzoom.desktop" "$stage/usr/share/applications/"

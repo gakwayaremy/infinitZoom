@@ -101,6 +101,9 @@ static char *program_path(void) {
     return iz_text((const uint8_t *)path, len > 0 ? (size_t)len : 0);
 }
 
+/* Only Windows has a software renderer to fall back to. */
+uint64_t iz_retry_in_software(void) { return 0; }
+
 char *iz_font_folder(void) {
     static const char *const places[] = {"../share/infinitzoom/fonts", "fonts", "../../assets/fonts"};
     char *program = program_path(), *folder = iz_folder_of(program), *found = NULL;

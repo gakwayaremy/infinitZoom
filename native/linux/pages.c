@@ -1,4 +1,5 @@
 #include "linux.h"
+#include "../shared/term.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -10,7 +11,8 @@ typedef struct {
     WebKitWebView *view;
     char *source, *file;
     double scrolled, x, y, w, h, zoom, radius;
-    bool live;
+    bool live, terminal;
+    IZTerm *term;
 } Page;
 
 static GHashTable *g_pages;
@@ -25,6 +27,7 @@ static void tell_script(Page *page, const char *script) { webkit_web_view_evalua
 
 static void free_page(gpointer data) {
     Page *page = data;
+    iz_term_close(&page->term);
     webkit_web_view_stop_loading(page->view);
     g_signal_handlers_disconnect_by_data(page->view, page);
     g_signal_handlers_disconnect_by_data(webkit_web_view_get_user_content_manager(page->view), page);
@@ -86,6 +89,45 @@ static void page_died(WebKitWebView *view, WebKitWebProcessTerminationReason why
     webkit_web_view_reload(view);
 }
 
+static void term_said(WebKitUserContentManager *manager, WebKitJavascriptResult *result, Page *page) {
+    (void)manager;
+    char *text = jsc_value_to_string(webkit_javascript_result_get_js_value(result));
+    iz_term_message(&page->term, page->item, text);
+    g_free(text);
+}
+
+typedef struct {
+    uint64_t item, serial;
+    char *script;
+} TermOutput;
+
+static gboolean term_output(gpointer data) {
+    TermOutput *out = data;
+    Page *page = page_of(out->item);
+    if (page && page->terminal && iz_term_serial(page->term) == out->serial) tell_script(page, out->script);
+    free(out->script);
+    free(out);
+    return G_SOURCE_REMOVE;
+}
+
+void iz_term_post(uint64_t item, uint64_t serial, char *script) {
+    TermOutput *out = malloc(sizeof(TermOutput));
+    *out = (TermOutput){item, serial, script};
+    g_idle_add(term_output, out);
+}
+
+/* The terminal page is the only thing its view may show. */
+static gboolean stay_put(WebKitWebView *view, WebKitPolicyDecision *decision, WebKitPolicyDecisionType type, Page *page) {
+    (void)view;
+    (void)page;
+    if (type == WEBKIT_POLICY_DECISION_TYPE_RESPONSE) return FALSE;
+    WebKitNavigationAction *action = webkit_navigation_policy_decision_get_navigation_action(WEBKIT_NAVIGATION_POLICY_DECISION(decision));
+    const char *uri = webkit_uri_request_get_uri(webkit_navigation_action_get_request(action));
+    if (type == WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION && g_strcmp0(uri, "about:blank") == 0) return FALSE;
+    webkit_policy_decision_ignore(decision);
+    return TRUE;
+}
+
 static GtkWidget *open_here(WebKitWebView *view, WebKitNavigationAction *action, Page *page) {
     (void)page;
     webkit_web_view_load_request(view, webkit_navigation_action_get_request(action));
@@ -111,6 +153,14 @@ static gboolean typed(GtkWidget *widget, GdkEventKey *e, Page *page) {
     (void)widget;
     bool forced = (e->state & GDK_CONTROL_MASK) != 0, right = e->keyval == GDK_KEY_Right, left = e->keyval == GDK_KEY_Left;
     bool next = e->keyval == GDK_KEY_Page_Down, prev = e->keyval == GDK_KEY_Page_Up;
+    /* A shell needs Escape and Ctrl+arrows, so a terminal is left with Shift+Escape. */
+    if (page->terminal && !(e->keyval == GDK_KEY_Escape && (e->state & GDK_SHIFT_MASK))) {
+        if (iz_is_presenting() && (next || prev) && !(e->state & GDK_SHIFT_MASK)) {
+            iz_emit_at(IZ_STEP, 0, 0, 0, next ? 1 : -1, "");
+            return TRUE;
+        }
+        return FALSE;
+    }
     if (e->keyval == GDK_KEY_Escape) {
         iz_focus_board();
         iz_emit_at(IZ_LEAVE, 0, 0, 0, 0, "");
@@ -142,12 +192,12 @@ static void retire_oldest(void) {
     g_hash_table_iter_init(&all, g_pages);
     while (g_hash_table_iter_next(&all, NULL, &value)) {
         Page *page = value;
-        if (!page->live && (!oldest || page->used < oldest->used)) oldest = page;
+        if (!page->live && !page->terminal && (!oldest || page->used < oldest->used)) oldest = page;
     }
     if (oldest) g_hash_table_remove(g_pages, &oldest->item);
 }
 
-static Page *open_page(uint64_t item, const char *address, bool written, double w, double h) {
+static Page *open_page(uint64_t item, const char *address, bool written, bool terminal, double w, double h) {
     if (!g_pages) g_pages = g_hash_table_new_full(g_int64_hash, g_int64_equal, NULL, free_page);
     retire_oldest();
     Page *page = calloc(1, sizeof(Page));
@@ -155,6 +205,7 @@ static Page *open_page(uint64_t item, const char *address, bool written, double 
     page->w = w;
     page->h = h;
     page->zoom = 1;
+    page->terminal = terminal;
     WebKitUserContentManager *manager = webkit_user_content_manager_new();
     WebKitWebsitePolicies *policies = webkit_website_policies_new_with_policies("autoplay", WEBKIT_AUTOPLAY_ALLOW, NULL);
     page->view = g_object_new(WEBKIT_TYPE_WEB_VIEW, "user-content-manager", manager, "website-policies", policies, NULL);
@@ -165,6 +216,12 @@ static Page *open_page(uint64_t item, const char *address, bool written, double 
     if (written) {
         g_signal_connect(manager, "script-message-received::run", G_CALLBACK(run_clicked), page);
         webkit_user_content_manager_register_script_message_handler(manager, "run");
+    }
+    if (terminal) {
+        g_signal_connect(manager, "script-message-received::term", G_CALLBACK(term_said), page);
+        webkit_user_content_manager_register_script_message_handler(manager, "term");
+        webkit_settings_set_javascript_can_access_clipboard(settings, TRUE);
+        g_signal_connect(page->view, "decide-policy", G_CALLBACK(stay_put), page);
     }
     page->plug = iz_plug_new();
     gtk_container_add(GTK_CONTAINER(page->plug), GTK_WIDGET(page->view));
@@ -181,9 +238,13 @@ static Page *open_page(uint64_t item, const char *address, bool written, double 
     iz_plug_show(page->plug);
     iz_plug_park(page->plug, w, h);
     g_hash_table_insert(g_pages, &page->item, page);
-    char *uri = *address == '/' ? g_filename_to_uri(address, NULL, NULL) : g_strdup(address);
-    if (uri) webkit_web_view_load_uri(page->view, uri);
-    g_free(uri);
+    if (terminal) {
+        webkit_web_view_load_html(page->view, address, NULL);
+    } else {
+        char *uri = *address == '/' ? g_filename_to_uri(address, NULL, NULL) : g_strdup(address);
+        if (uri) webkit_web_view_load_uri(page->view, uri);
+        g_free(uri);
+    }
     g_object_unref(manager);
     g_object_unref(policies);
     return page;
@@ -191,11 +252,25 @@ static Page *open_page(uint64_t item, const char *address, bool written, double 
 
 static void open_now(IZAsk *with) {
     Page *page = page_of(with->item);
-    if (!page) page = open_page(with->item, with->one, false, with->w, with->h);
+    if (!page) page = open_page(with->item, with->one, false, false, with->w, with->h);
     page->used = ++g_uses;
 }
 
 void iz_page_open(uint64_t item, const uint8_t *address, size_t len, double w, double h) { iz_ask(open_now, (IZAsk){.item = item, .one = iz_text(address, len), .w = w, .h = h}); }
+
+static void open_terminal(IZAsk *with) {
+    Page *page = page_of(with->item);
+    if (!page) {
+        char *fonts = iz_font_folder(), *folder = iz_format("%s/../terminal", fonts), *html = iz_term_page(folder);
+        page = open_page(with->item, html, false, true, with->w, with->h);
+        free(html);
+        free(folder);
+        free(fonts);
+    }
+    page->used = ++g_uses;
+}
+
+void iz_term_open(uint64_t item, double w, double h) { iz_ask(open_terminal, (IZAsk){.item = item, .w = w, .h = h}); }
 
 static void scrolled_to(GObject *view, GAsyncResult *result, gpointer data) {
     uint64_t item = (uint64_t)(uintptr_t)data;
@@ -225,7 +300,7 @@ static void open_card(IZAsk *with) {
     if (!same) iz_write_card(with->one, media, with->two);
     free(media);
     if (!page) {
-        page = open_page(with->item, with->one, true, with->w, with->h);
+        page = open_page(with->item, with->one, true, false, with->w, with->h);
     } else if (with->flag && !same && !away && !webkit_web_view_is_loading(page->view)) {
         char *script = iz_swap_script(with->two);
         tell_script(page, script);

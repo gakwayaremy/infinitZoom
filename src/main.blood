@@ -58,7 +58,10 @@ pub fn main() -> u8 {
             if infinitzoom.stage.Frames.already_open(std.bytes.of_str(infinitzoom.wire.socket(infinitzoom.library_root()))) != 0 { return 0u8 }
         }
         let sh = ui.Window.open(1360.0, 860.0, "infinitZoom", .Dark, .Standard { min_w_pt: 1180.0, min_h_pt: 540.0 })
-        if !sh.is_open() { return 2u8 }
+        if !sh.is_open() {
+            // Some older graphics cards can't draw the board. Windows can draw it in software instead.
+            return if infinitzoom.stage.Stage.retry_in_software() != 0 { 0u8 } else { 2u8 }
+        }
         defer sh.close()
         if infinitzoom.stage.Stage.start(sh.host_handle()) == 0 { return 3u8 }
         let _ = infinitzoom.look.install_fonts(mut sh)
