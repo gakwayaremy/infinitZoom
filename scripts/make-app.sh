@@ -40,7 +40,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
     <key>LSMinimumSystemVersion</key><string>15.0</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSCameraUsageDescription</key><string>Your camera appears on the board and in your recordings when you turn it on.</string>
-    <key>NSMicrophoneUsageDescription</key><string>Your voice is recorded with your lesson when the microphone is on.</string>
+    <key>NSMicrophoneUsageDescription</key><string>Your voice is recorded with your video when the microphone is on.</string>
     <key>NSSpeechRecognitionUsageDescription</key><string>Your recorded voice is turned into captions on this Mac.</string>
     <key>NSAppTransportSecurity</key>
     <dict><key>NSAllowsArbitraryLoadsInWebContent</key><true/></dict>

@@ -282,7 +282,7 @@ priv fn draw_record(a: infinitzoom.app.App, mut v: ui.View<infinitzoom.app.Msg>)
             if a.live_open {
                 draw_live(a, mut v, head)
             } else {
-                v.text("title", "Record this lesson", head)
+                v.text("title", "Record this board", head)
                 choice(mut v, "camera", "Camera", "Drag it. Right-click for shapes and looks.", !(a.face is .Off), .ToggleFace)
                 choice(mut v, "mic", "Microphone", "Record your voice with the video.", a.microphone, .ToggleMicrophone)
                 if a.microphone && infinitzoom.host.hears_speech(infinitzoom.host.os()) { choice(mut v, "captions", "Captions", "Write a caption file from your voice, on this Mac.", a.captions_on, .ToggleCaptions) }
@@ -337,7 +337,7 @@ priv fn draw_agents(a: infinitzoom.app.App, mut v: ui.View<infinitzoom.app.Msg>)
     v.col("agents-place", ui.Box { w: .Hug, h: fixed(a.window_h.to_f32()), justify: .End, style: place }) { mut v =>
         v.col("agents", ui.Box { w: fixed(400.0), h: .Hug, gap: 6.0, style: box }) { mut v =>
             v.text("title", "Use it from a terminal", head)
-            v.text_box("about", infinitzoom.host.worded("Your agent can plan a lesson, lay out cards, write scripts and run the board while you teach. You see every change and Cmd Z takes it back."), fixed(376.0), .Hug, body)
+            v.text_box("about", infinitzoom.host.worded("Your agent can plan a video, lay out cards, write scripts and run the board while you record. You see every change and Cmd Z takes it back."), fixed(376.0), .Hug, body)
             choice(mut v, "allow", "Let agents use this app", "Recording and deleting a board always ask you first.", a.agents_allowed, .ToggleAgents)
             if a.agents_allowed {
                 v.row("copies", ui.Box { w: .Hug, h: .Hug, gap: 6.0 }) { mut v =>
@@ -359,12 +359,12 @@ priv fn quick(mut v: ui.View<infinitzoom.app.Msg>, key: str, label: str, words: 
 priv fn draw_ask_starters(a: infinitzoom.app.App, mut v: ui.View<infinitzoom.app.Msg>) {
     if a.asked_about() is .Some(_) {
         quick(mut v, "live", "Make this interactive", "Make this card interactive: something I can click or try while I explain it.")
-        quick(mut v, "quiz", "Add a quiz after it", "Add an interactive quiz card after this one that checks the viewer understood it.")
+        quick(mut v, "hook", "Add a hook before it", "Add a card before this one that gives viewers a reason to keep watching.")
         quick(mut v, "script", "Write what to say", "Write the spoken script for this card.")
         return
     }
     if a.board.items.is_empty() { return }
-    quick(mut v, "review", "Check the lesson", "Check this lesson: the order, what is missing and anything too crowded to read on video. Fix what you can.")
+    quick(mut v, "review", "Check the video", "Check this video: the order, what is missing and anything too crowded to read on video. Fix what you can.")
     quick(mut v, "scripts", "Write every script", "Write a spoken script for every card that has none.")
 }
 
@@ -486,7 +486,7 @@ priv fn draw_outline(a: infinitzoom.app.App, mut v: ui.View<infinitzoom.app.Msg>
                 icon_tool(mut v, "boards", "square.grid.2x2", "Your boards", infinitzoom.look.MUTED, .ToggleBoards)
                 icon_tool(mut v, "hide", "sidebar.left", "Hide the outline", infinitzoom.look.MUTED, .ToggleOutline)
             }
-            v.text_field("goal", "What will they learn?", a.goal_field, ui.FieldSpec { h: fixed(32.0), style: goal }) { move change => .GoalChanged(move change) }
+            v.text_field("goal", "What is it about?", a.goal_field, ui.FieldSpec { h: fixed(32.0), style: goal }) { move change => .GoalChanged(move change) }
             v.on_key(.Enter, ui.Mods {}, .DoneTyping)
             if a.board.items.is_empty() {
                 v.text("empty", "Everything you add is listed here, in the order you'll present it.", empty)
@@ -664,10 +664,10 @@ priv fn draw_welcome(a: infinitzoom.app.App, mut v: ui.View<infinitzoom.app.Msg>
     let head = v.style(infinitzoom.look.words(40.0, infinitzoom.look.FACE_HEAD, infinitzoom.look.INK))
     let body = v.style(infinitzoom.look.words(16.0, infinitzoom.look.FACE_BODY, infinitzoom.look.MUTED))
     v.col("welcome", ui.Box { w: fixed(open_width(a)), h: fixed(a.window_h.to_f32()), align: .Center, justify: .Center, gap: 12.0, style: place }) { mut v =>
-        v.text("head", "Drop your lesson here", head)
+        v.text("head", "Drop your files here", head)
         v.text("one", "Drag in images, videos, PDFs, HTML or code, or paste a link. Double-click anywhere to write a note.", body)
         v.text("two", "Click anything to fly to it. Press Escape to see the whole board again.", body)
-        v.text("three", "Or press A and say what the lesson should teach.", body)
+        v.text("three", "Or press A and say what your video is about.", body)
     }
 }
 

@@ -76,14 +76,14 @@ pub fn prompt(board: str, board_id: str, card: Option<Card>, words: str) -> str 
     } else {
         "No card is selected, so they mean the whole board."
     }
-    "You are answering from a small window inside infinitZoom, next to the person's lesson board. Use the infinitzoom tools to do what they ask, right away. Reply in one to three short plain sentences with no headings, lists or Markdown. Ask one question only when you can't sensibly guess. Use their skills and other tools when they ask; the app checks with them before anything that needs permission.\nWhen they want something interactive, make an html card with buttons, inputs or sliders and a script, so the presenter can click it live.\nBoard: \"$board\" (id $board_id).\n$looking\n\nThey wrote:\n$words\n"
+    "You are answering from a small window inside infinitZoom, next to the person's board. Use the infinitzoom tools to do what they ask, right away. Reply in one to three short plain sentences with no headings, lists or Markdown. Ask one question only when you can't sensibly guess. Use their skills and other tools when they ask; the app checks with them before anything that needs permission.\nWhen they want something interactive, make an html card with buttons, inputs or sliders and a script, so the presenter can click it live.\nBoard: \"$board\" (id $board_id).\n$looking\n\nThey wrote:\n$words\n"
 }
 
 pub fn step_words(tool: str) -> str {
     match std.text.replace(tool, "mcp__infinitzoom__", "") {
         "get_board" | "list_boards" | "get_status" | "get_recording" => "Reading the board"
         "look" => "Checking how it looks"
-        "create_lesson" => "Laying out the lesson"
+        "create_board" => "Laying out the board"
         "add_section" => "Adding a section"
         "add_cards" => "Adding cards"
         "update_card" => "Changing a card"

@@ -129,7 +129,7 @@ To drive the app from a terminal or another app that speaks MCP, open the window
 claude mcp add --scope user infinitzoom -- "/path/to/infinitZoom.app/Contents/MacOS/infinitZoom" mcp
 ```
 
-Then ask for what you want: "Plan a six minute video on lighting a talking head", "Write a script for every card", "What do I still need to film?", "Design an animated opening card in HTML", "Go to the next card". In Claude Code there's also a ready-made prompt, `/mcp__infinitzoom__plan_lesson`.
+Then ask for what you want: "Plan a six minute video on lighting a talking head", "Write a script for every card", "What do I still need to film?", "Design an animated opening card in HTML", "Go to the next card". In Claude Code there's also a ready-made prompt, `/mcp__infinitzoom__plan_video`.
 
 The agent works on the board you have open and you see each change as it happens. Cmd Z takes a change back. An agent can undo its own last change and never yours. Recording and deleting a board always wait for your answer in the app. You can turn agent access off in the same panel.
 

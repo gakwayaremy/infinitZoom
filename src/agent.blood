@@ -158,7 +158,7 @@ priv fn run(mut a: infinitzoom.app.App, token: u64, request: infinitzoom.wire.Re
             write_down(a, who, "look", true, "")
             .None
         }
-        "create_lesson" => .Some(create_lesson(mut a, who, args, read<NewSections>(request.args)?.sections)?)
+        "create_board" => .Some(create_board(mut a, who, args, read<NewSections>(request.args)?.sections)?)
         "open_board" => .Some(open_board(mut a, who, args)?)
         "delete_board" => { ask_delete(mut a, token, who, args)?; .None }
         "approve" => ask_permission(mut a, token, who, request.args)?
@@ -469,9 +469,9 @@ priv fn make_section(mut a: infinitzoom.app.App, who: str, section: SectionIn) -
     infinitzoom.lesson.Group { section: .Some(id), cards }
 }
 
-priv fn create_lesson(mut a: infinitzoom.app.App, who: str, args: Args, sections: Vec<SectionIn>) -> str needs { std.sys.Fs, infinitzoom.stage.Stage } fails { Refused } {
+priv fn create_board(mut a: infinitzoom.app.App, who: str, args: Args, sections: Vec<SectionIn>) -> str needs { std.sys.Fs, infinitzoom.stage.Stage } fails { Refused } {
     not_on_air(a)?
-    if args.name.trim().is_empty() { fail Refused { why: "Give the lesson a name." } }
+    if args.name.trim().is_empty() { fail Refused { why: "Give the board a name." } }
     for i in 0..sections.len() { check_all(sections[i].cards, "sections[$i].cards")? }
     a.new_board()
     a.board.name = args.name.trim()
@@ -755,7 +755,7 @@ priv fn ask_record(mut a: infinitzoom.app.App, token: u64, who: str, args: Args)
     let camera = args.camera ?? !(a.face is .Off)
     let microphone = args.microphone ?? a.microphone
     let whole = args.whole_screen ?? a.whole_screen
-    let what = if whole { "your whole screen" } else { "this lesson" }
+    let what = if whole { "your whole screen" } else { "this board" }
     let using = if camera && microphone { "with your camera and microphone" } else if camera { "with your camera, without your voice" } else if microphone { "with your microphone" } else { "without camera or microphone" }
     put_question(mut a, token, who, "$who wants to record $what $using.", .Record { camera: .Some(camera), microphone: .Some(microphone), whole_screen: .Some(whole) })?
 }
