@@ -9,13 +9,13 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-static const double LONGEST_RUN = 30, REPORT_EVERY = 0.15;
-static const size_t MOST_OUTPUT = 262144;
+static const double LONGEST_RUN = 30, LONGEST_PATIENT_RUN = 900, REPORT_EVERY = 0.15;
+static const size_t MOST_OUTPUT = 262144, MOST_PATIENT_OUTPUT = 8388608;
 
 typedef struct {
     uint64_t item, token;
     char *file, *script, *code;
-    int stopped, pid, held;
+    int stopped, pid, held, patient;
 } Run;
 
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -78,11 +78,13 @@ static pid_t launch(char *const words[], const char *folder, char **environment,
     return pid;
 }
 
-static bool drain(int reader, IZString *into) {
+static size_t room_for(const Run *run) { return run->patient ? MOST_PATIENT_OUTPUT : MOST_OUTPUT; }
+
+static bool drain(int reader, IZString *into, size_t room) {
     char block[16384];
     bool found = false;
     ssize_t count;
-    while (into->len < MOST_OUTPUT && (count = read(reader, block, sizeof(block))) > 0) {
+    while (into->len < room && (count = read(reader, block, sizeof(block))) > 0) {
         iz_add(into, block, (size_t)count);
         found = true;
     }
@@ -104,7 +106,7 @@ static int follow(Run *run, int reader, IZString *output, double longest, const 
         struct pollfd watch = {.fd = reader, .events = POLLIN};
         poll(&watch, 1, 50);
         if (watch.revents & POLLHUP) usleep(5000);
-        news = drain(reader, output) || news;
+        news = drain(reader, output, room_for(run)) || news;
         if (news && folder && iz_now() - told > REPORT_EVERY) {
             report(run, output, folder);
             told = iz_now();
@@ -112,10 +114,10 @@ static int follow(Run *run, int reader, IZString *output, double longest, const 
         }
         if (waitpid(pid, &state, WNOHANG) == pid) {
             code = WIFEXITED(state) ? WEXITSTATUS(state) : 128 + WTERMSIG(state);
-            drain(reader, output);
+            drain(reader, output, room_for(run));
             break;
         }
-        code = g_atomic_int_get(&run->stopped) ? -3 : output->len >= MOST_OUTPUT ? -2 : iz_now() - start > longest ? -1 : 0;
+        code = g_atomic_int_get(&run->stopped) ? -3 : output->len >= room_for(run) ? -2 : iz_now() - start > longest ? -1 : 0;
         if (code == 0) continue;
         kill(-pid, SIGKILL);
         waitpid(pid, &state, 0);
@@ -169,7 +171,7 @@ static void run_now(void *with) {
         char *words[] = {"/bin/sh", "-c", run->script, NULL}, **environment = run_environment(g_path);
         pid_t pid = launch(words, folder, environment, &reader);
         g_atomic_int_set(&run->pid, pid);
-        ended = pid ? follow(run, reader, &output, LONGEST_RUN, folder) : 126;
+        ended = pid ? follow(run, reader, &output, run->patient ? LONGEST_PATIENT_RUN : LONGEST_RUN, folder) : 126;
         g_strfreev(environment);
     }
     char *shown = iz_readable_output(output.bytes, output.len, folder ? folder : ""), *text = iz_format("%f\n%s", iz_now() - start, shown);
@@ -210,10 +212,10 @@ void iz_runs_close(void) {
     pthread_mutex_unlock(&g_lock);
 }
 
-void iz_run(uint64_t item, uint64_t token, const uint8_t *name, size_t name_len, const uint8_t *script, size_t script_len, const uint8_t *code, size_t len) {
+void iz_run(uint64_t item, uint64_t token, uint64_t patient, const uint8_t *name, size_t name_len, const uint8_t *script, size_t script_len, const uint8_t *code, size_t len) {
     iz_run_stop(item);
     Run *run = calloc(1, sizeof(Run));
-    *run = (Run){.item = item, .token = token, .file = iz_text(name, name_len), .script = iz_text(script, script_len), .code = iz_text(code, len), .held = 2};
+    *run = (Run){.item = item, .token = token, .file = iz_text(name, name_len), .script = iz_text(script, script_len), .code = iz_text(code, len), .held = 2, .patient = patient != 0};
     pthread_mutex_lock(&g_lock);
     if (!g_runs) {
         g_runs = g_hash_table_new(g_int64_hash, g_int64_equal);

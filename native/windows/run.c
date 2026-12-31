@@ -2,8 +2,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-static const double LONGEST_RUN = 30, REPORT_EVERY = 0.15;
-static const size_t MOST_OUTPUT = 262144;
+static const double LONGEST_RUN = 30, LONGEST_PATIENT_RUN = 900, REPORT_EVERY = 0.15;
+static const size_t MOST_OUTPUT = 262144, MOST_PATIENT_OUTPUT = 8388608;
 enum { ENDED_LATE = -1, ENDED_LOUD = -2, ENDED_STOPPED = -3, NOT_STARTED = 126 };
 
 typedef struct Run {
@@ -12,6 +12,7 @@ typedef struct Run {
     char *file, *script, *code;
     HANDLE job;
     volatile LONG stopped;
+    bool patient;
 } Run;
 
 static IZLock *g_lock;
@@ -179,11 +180,13 @@ static HANDLE launch(Run *run, const char *folder, HANDLE *reader) {
     return child.hProcess;
 }
 
-static bool drain(HANDLE reader, IZString *output) {
+static size_t room_for(const Run *run) { return run->patient ? MOST_PATIENT_OUTPUT : MOST_OUTPUT; }
+
+static bool drain(HANDLE reader, IZString *output, size_t room) {
     bool found = false;
     DWORD waiting = 0, got = 0;
     char block[16384];
-    while (output->len < MOST_OUTPUT && PeekNamedPipe(reader, NULL, 0, NULL, &waiting, NULL) && waiting) {
+    while (output->len < room && PeekNamedPipe(reader, NULL, 0, NULL, &waiting, NULL) && waiting) {
         if (!ReadFile(reader, block, waiting < sizeof(block) ? waiting : sizeof(block), &got, NULL) || !got) break;
         iz_add(output, block, got);
         found = true;
@@ -203,11 +206,11 @@ static int follow(Run *run, HANDLE process, HANDLE reader, IZString *output, con
     int code = 0;
     for (;;) {
         bool over = WaitForSingleObject(process, 25) == WAIT_OBJECT_0;
-        news = drain(reader, output) || news;
+        news = drain(reader, output, room_for(run)) || news;
         if (over) {
             DWORD ended = 0;
             GetExitCodeProcess(process, &ended);
-            code = output->len >= MOST_OUTPUT ? ENDED_LOUD : (int)ended < 0 && (int)ended >= ENDED_STOPPED ? 255 : (int)ended;
+            code = output->len >= room_for(run) ? ENDED_LOUD : (int)ended < 0 && (int)ended >= ENDED_STOPPED ? 255 : (int)ended;
             break;
         }
         if (news && iz_now() - told > REPORT_EVERY) {
@@ -215,7 +218,7 @@ static int follow(Run *run, HANDLE process, HANDLE reader, IZString *output, con
             told = iz_now();
             news = false;
         }
-        code = run->stopped ? ENDED_STOPPED : output->len >= MOST_OUTPUT ? ENDED_LOUD : iz_now() - start > LONGEST_RUN ? ENDED_LATE : 0;
+        code = run->stopped ? ENDED_STOPPED : output->len >= room_for(run) ? ENDED_LOUD : iz_now() - start > (run->patient ? LONGEST_PATIENT_RUN : LONGEST_RUN) ? ENDED_LATE : 0;
         if (code) break;
     }
     TerminateJobObject(run->job, 1);
@@ -270,10 +273,10 @@ static void perform(void *with) {
     leave(run);
 }
 
-void iz_run(uint64_t item, uint64_t token, const uint8_t *name, size_t name_len, const uint8_t *script, size_t script_len, const uint8_t *code, size_t len) {
+void iz_run(uint64_t item, uint64_t token, uint64_t patient, const uint8_t *name, size_t name_len, const uint8_t *script, size_t script_len, const uint8_t *code, size_t len) {
     iz_run_stop(item);
     Run *run = calloc(1, sizeof(Run));
-    *run = (Run){.item = item, .token = token, .file = iz_text(name, name_len), .script = iz_text(script, script_len), .code = iz_text(code, len)};
+    *run = (Run){.item = item, .token = token, .file = iz_text(name, name_len), .script = iz_text(script, script_len), .code = iz_text(code, len), .patient = patient != 0};
     hold();
     run->next = g_runs;
     g_runs = run;

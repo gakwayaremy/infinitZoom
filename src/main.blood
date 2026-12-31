@@ -14,6 +14,12 @@ pub fn receive(mut a: infinitzoom.app.App, move msg: infinitzoom.app.Msg, move c
         cmds.focus(ui.key("root").child("address-place").child("address").child("url"))
         return move cmds
     }
+    if msg is .Ask {
+        a.open_ask()
+        a.inbox.push(.Reframe)
+        cmds.focus(ui.key("root").child("ask-place").child("ask").child("say").child("words"))
+        return move cmds
+    }
     let leaves_field = msg is .Down { .. } || msg is .Escape || msg is .DoneTyping
     if leaves_field { cmds.focus(ui.Id.none()) }
     match move msg {
@@ -21,6 +27,7 @@ pub fn receive(mut a: infinitzoom.app.App, move msg: infinitzoom.app.Msg, move c
         .AddressChanged(change) => a.address_typed(move change)
         .TitleChanged(change) => a.title_typed(move change)
         .GoalChanged(change) => a.goal_typed(move change)
+        .AskChanged(change) => a.ask_typed(move change)
         other => a.inbox.push(move other)
     }
     move cmds

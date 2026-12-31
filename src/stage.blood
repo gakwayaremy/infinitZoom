@@ -21,7 +21,7 @@ pub extern service Stage {
     fn retry_in_software() -> u64 = "iz_retry_in_software"
     fn term_open(item: u64, w: f64, h: f64) = "iz_term_open"
     fn card_open(item: u64, path: [u8], source: [u8], w: f64, h: f64, swap: u64) = "iz_card_open"
-    fn run(item: u64, token: u64, file: [u8], script: [u8], code: [u8]) = "iz_run"
+    fn run(item: u64, token: u64, patient: u64, file: [u8], script: [u8], code: [u8]) = "iz_run"
     fn run_stop(item: u64) = "iz_run_stop"
     fn gather(page: [u8], folder: [u8]) -> u64 = "iz_gather"
     fn source_show(item: u64, title: [u8], text: [u8]) -> u64 = "iz_source_show"

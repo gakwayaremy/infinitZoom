@@ -31,6 +31,7 @@ priv const SOURCE_ROOM: f64 = 640.0
 priv const RENDER_DELAY_NS: u64 = 250_000_000
 priv const OPENING_NS: u64 = 12_000_000_000
 priv const OPEN_AT_ONCE: u64 = 4
+pub const ASK_W: f64 = 360.0
 
 @derive(Copy, Eq, Show)
 pub enum Tool { Note, Section, Files, Website, Terminal }
@@ -122,6 +123,14 @@ pub enum Msg {
     ToggleAgents
     CopySetup(bool)
     AnswerAgent(bool)
+    Ask
+    CloseAsk
+    Reframe
+    AskChanged(ui.FieldChange)
+    AskSend
+    AskQuick(str)
+    AskStop
+    AskNew
 }
 
 @derive(Eq, Show)
@@ -225,6 +234,8 @@ pub struct App {
     pub question: Option<Question> = .None
     pub agents_allowed: bool = true
     pub activity: Vec<str> = []
+    pub ask: infinitzoom.ask.Chat = infinitzoom.ask.Chat {}
+    pub ask_field: ui.TextField = ui.TextField {}
     pub goal_field: ui.TextField = ui.TextField {}
     pub revealed_at_ns: u64 = 0
     priv opened: Map<u64, u64> = Map.new<u64, u64>()
@@ -263,6 +274,8 @@ pub fn App.beside(a: App) -> f64 {
     if a.face is .Side && !(a.whole_screen && !(a.tape is .Idle)) { a.window_w * infinitzoom.face.SIDE_SHARE } else { 0.0 }
 }
 
+pub fn App.ask_room(a: App) -> f64 { if a.ask.open && !a.presenting { ASK_W + 24.0 } else { 0.0 } }
+
 pub fn title_height() -> f64 { infinitzoom.host.title_height(infinitzoom.host.os()) }
 
 pub fn App.viewport(a: App) -> infinitzoom.camera.Viewport {
@@ -275,7 +288,7 @@ pub fn App.viewport(a: App) -> infinitzoom.camera.Viewport {
         h: a.window_h
         left: std.num.max<f64>(if a.outline { OUTLINE_W + 36.0 } else { 36.0 }, if a.source is .Some(_) && a.window_w - a.source_edge > SOURCE_ROOM { a.source_edge + 24.0 } else { 0.0 })
         top: 84.0 + title_height()
-        right: 76.0 + beside
+        right: 76.0 + beside + a.ask_room()
         bottom: 100.0 + STATUS_H
     }
 }
@@ -360,7 +373,7 @@ priv fn App.run_card(mut a: App, asked: u64) needs { infinitzoom.stage.Stage } {
     let .Some(recipe) = infinitzoom.runner.recipe(item.language, item.body) else { return }
     let token = a.token()
     a.outcomes.insert(id, infinitzoom.runner.Outcome { token })
-    infinitzoom.stage.Stage.run(id, token, std.bytes.of_str(recipe.file), std.bytes.of_str(recipe.script), std.bytes.of_str(item.body))
+    infinitzoom.stage.Stage.run(id, token, 0, std.bytes.of_str(recipe.file), std.bytes.of_str(recipe.script), std.bytes.of_str(item.body))
     a.render_card(id)
 }
 
@@ -929,7 +942,7 @@ pub fn App.free_room(a: App, item: infinitzoom.board.Item) -> infinitzoom.camera
     let left: f64 = if a.outline { OUTLINE_W + 24.0 } else { CHROME_LEFT }
     let bar = std.num.max<f64>(a.camera.to_screen(a.viewport(), item.area).y - 62.0, 12.0) + 50.0
     let top = std.num.max<f64>(notice, if a.selected == .Some(item.id) && a.tape is .Idle { bar } else { 0.0 })
-    infinitzoom.camera.Area { x: left, y: top, w: std.num.max<f64>(a.window_w - left - CHROME_RIGHT, 0.0), h: std.num.max<f64>(a.window_h - top - CHROME_FOOT, 0.0) }
+    infinitzoom.camera.Area { x: left, y: top, w: std.num.max<f64>(a.window_w - left - CHROME_RIGHT - a.ask_room(), 0.0), h: std.num.max<f64>(a.window_h - top - CHROME_FOOT, 0.0) }
 }
 
 pub fn App.clip_page(mut a: App) needs { infinitzoom.stage.Stage, infinitzoom.stage.Frames } {
@@ -1590,7 +1603,7 @@ pub fn App.hear(mut a: App, mut sh: ui.Window, move event: infinitzoom.stage.Eve
         .SourceDone => a.finish_source()
         .RunAsked { item } => a.run_card(item)
         .JumpAsked { item } => a.fly_to(item)
-        .Ran { item, token, running, code, text } => a.ran(item, token, running, code, text)
+        .Ran { item, token, running, code, text } => if item == infinitzoom.ask.ITEM { a.ask_heard(token, running, code, text) } else { a.ran(item, token, running, code, text) }
         .Leave => a.overview()
         .Step { forward } => a.step(forward)
         .Stored { token, ok } => a.stored(token, ok)
@@ -1894,6 +1907,7 @@ pub fn App.set_presenting(mut a: App, on: bool) needs { infinitzoom.stage.Stage 
 priv fn App.escape(mut a: App) needs { infinitzoom.stage.Stage } {
     if a.editing is .Some(_) { a.end_edit(); return }
     if !(a.panel is .Closed) { a.panel = .Closed; a.changed = true; return }
+    if a.ask.open && !a.presenting { a.close_ask(); return }
     if !(a.mark is .Off) { a.pick(.Off); a.changed = true; return }
     if a.look_open { a.toggle_look_panel(); return }
     if a.face is .Full { a.wake_face(); return }
@@ -1907,6 +1921,14 @@ priv fn App.escape(mut a: App) needs { infinitzoom.stage.Stage } {
 pub fn App.update(mut a: App, move msg: Msg) needs { std.sys.Fs, infinitzoom.stage.Stage } {
     a.changed = true
     match move msg {
+        .Ask => a.make_way_for_ask()
+        .Reframe => a.make_way_for_ask()
+        .CloseAsk => a.close_ask()
+        .AskChanged(change) => a.ask_typed(move change)
+        .AskSend => { let words = a.ask_field.value.clone(); a.send_ask(words) }
+        .AskQuick(words) => a.send_ask(words)
+        .AskStop => a.stop_ask()
+        .AskNew => { a.stop_ask(); a.ask.clear(); a.ask_field.set("") }
         .Down { x, y, clicks } => a.press(x, y, clicks)
         .Move { x, y } => a.drag_to(x, y)
         .Up { x, y } => a.release(x, y)
@@ -2045,6 +2067,69 @@ pub fn App.update(mut a: App, move msg: Msg) needs { std.sys.Fs, infinitzoom.sta
         }
         .AnswerAgent(yes) => a.answer_agent(yes)
     }
+}
+
+pub fn App.open_ask(mut a: App) {
+    a.ask.open = true
+    a.panel = .Closed
+    a.changed = true
+}
+
+priv fn App.make_way_for_ask(mut a: App) needs { infinitzoom.stage.Stage } {
+    a.end_edit()
+    a.finish_source()
+    a.reframe()
+}
+
+priv fn App.close_ask(mut a: App) needs { infinitzoom.stage.Stage } {
+    a.ask.open = false
+    a.changed = true
+    a.reframe()
+}
+
+pub fn App.ask_typed(mut a: App, move change: ui.FieldChange) {
+    let _ = a.ask_field.apply_change(change)
+    a.changed = true
+}
+
+pub fn App.asked_about(a: App) -> Option<infinitzoom.ask.Card> {
+    let on = if a.selected is .Some(_) { a.selected } else { a.focus }
+    let .Some(id) = on else { return .None }
+    let .Some(item) = a.board.item(id) else { return .None }
+    .Some(infinitzoom.ask.Card { id, title: item.heading(), kind: infinitzoom.lesson.kind_name(item.kind) })
+}
+
+priv fn App.send_ask(mut a: App, words: str) needs { std.sys.Fs, infinitzoom.stage.Stage } {
+    let clean = words.trim()
+    if clean.is_empty() || a.ask.running is .Some(_) || !a.agents_allowed { return }
+    a.end_edit()
+    a.finish_source()
+    a.save_now()
+    let place = infinitzoom.ask.folder(a.root)
+    let ready = try {
+        std.sys.Fs.make_dir_all(place)?
+        std.sys.write_text(std.path.join(place, "mcp.json"), infinitzoom.ask.config(infinitzoom.stage.program(), a.root))?
+        true
+    } catch { _ => false }
+    if !ready { a.say("The question couldn't be saved. Check that your disk isn't full."); return }
+    let token = a.token()
+    let prompt = infinitzoom.ask.prompt(a.board.name, a.board_id, a.asked_about(), clean)
+    let script = infinitzoom.ask.script_on(infinitzoom.host.os(), a.root, a.ask.session)
+    a.ask.begin(clean, token)
+    a.ask_field.set("")
+    infinitzoom.stage.Stage.run(infinitzoom.ask.ITEM, token, 1, std.bytes.of_str(infinitzoom.ask.FILE), std.bytes.of_str(script), std.bytes.of_str(prompt))
+}
+
+priv fn App.ask_heard(mut a: App, token: u64, running: bool, code: i64, text: str) {
+    let body = if running { text.clone() } else { infinitzoom.lesson.note_parts(text).1.clone() }
+    if a.ask.hear(token, running, code, body) && !a.ask.open { a.tell("${infinitzoom.ask.AGENT} is done. Press A to read the reply.") }
+    a.changed = true
+}
+
+priv fn App.stop_ask(mut a: App) needs { infinitzoom.stage.Stage } {
+    if a.ask.running is .None { return }
+    infinitzoom.stage.Stage.run_stop(infinitzoom.ask.ITEM)
+    a.ask.stop()
 }
 
 priv fn App.activate(mut a: App) needs { infinitzoom.stage.Stage } {

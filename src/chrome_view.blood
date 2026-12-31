@@ -64,6 +64,7 @@ pub fn draw(a: infinitzoom.app.App, mut v: ui.View<infinitzoom.app.Msg>) {
         if a.panel is .Address { draw_address(a, mut v) }
         if a.panel is .Boards { draw_boards(a, mut v) }
         if a.panel is .Agents { draw_agents(a, mut v) }
+        if a.ask.open { draw_ask(a, mut v) }
     }
     draw_question(a, mut v)
     draw_player(a, mut v)
@@ -112,6 +113,7 @@ priv fn shortcuts(a: infinitzoom.app.App, mut v: ui.View<infinitzoom.app.Msg>) {
     v.key(.Char { ch: 'j' }, plain, .Retake)
     v.key(.Char { ch: 'g' }, plain, .Run)
     if a.presenting { return }
+    v.key(.Char { ch: 'a' }, plain, .Ask)
     if a.panel is .Address { v.key(.Enter, plain, .AddAddress) } else { v.key(.Enter, plain, .Activate) }
     v.key(.Char { ch: 'n' }, plain, .Use(.Note))
     v.key(.Char { ch: 's' }, plain, .Use(.Section))
@@ -133,6 +135,8 @@ priv fn shortcuts(a: infinitzoom.app.App, mut v: ui.View<infinitzoom.app.Msg>) {
 
 priv fn free_width(a: infinitzoom.app.App) -> f32 { (a.window_w - a.beside()).to_f32() }
 
+priv fn open_width(a: infinitzoom.app.App) -> f32 { free_width(a) - a.ask_room().to_f32() }
+
 priv fn left_edge(a: infinitzoom.app.App) -> f32 {
     if a.outline { infinitzoom.app.OUTLINE_W.to_f32() + 24.0 } else { 12.0 }
 }
@@ -151,8 +155,8 @@ priv fn adder(mut v: ui.View<infinitzoom.app.Msg>, tight: bool, key: str, icon: 
 priv fn draw_tools(a: infinitzoom.app.App, mut v: ui.View<infinitzoom.app.Msg>) {
     let place = v.style(layer(a, left_edge(a), 0.0))
     let bar = v.style(ui.Style { pad: ui.Insets.xy(7.0, 0.0), ..infinitzoom.look.panel(14.0) })
-    let tight = free_width(a) - left_edge(a) < TOOLS_W
-    v.col("tools", ui.Box { w: fixed(free_width(a)), h: fixed(a.window_h.to_f32()), justify: .End, align: .Center, style: place }) { mut v =>
+    let tight = open_width(a) - left_edge(a) < TOOLS_W
+    v.col("tools", ui.Box { w: fixed(open_width(a)), h: fixed(a.window_h.to_f32()), justify: .End, align: .Center, style: place }) { mut v =>
         v.row("bar", ui.Box { w: .Hug, h: fixed(BAR_H), align: .Center, gap: 3.0, style: bar }) { mut v =>
             adder(mut v, tight, "note", "note.text", "Note", .Use(.Note))
             adder(mut v, tight, "files", "photo.on.rectangle", "Media", .Use(.Files))
@@ -198,7 +202,7 @@ priv fn draw_status(a: infinitzoom.app.App, mut v: ui.View<infinitzoom.app.Msg>)
         v.rect("status-edge", ui.Box { w: fixed(wide), h: fixed(1.0), style: edge })
         v.row("status", ui.Box { w: fixed(wide), h: fixed(tall - 1.0), align: .Center, justify: .SpaceBetween, style: bar }) { mut v =>
             v.row("lesson", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 14.0 }) { mut v =>
-                small_tool(mut v, "agent", "terminal", "Agent", "Plan with an AI agent", if a.panel is .Agents { infinitzoom.look.MARK } else { infinitzoom.look.INK }, .ToggleAgentPanel)
+                small_tool(mut v, "agent", "text.bubble", if a.ask.running is .Some(_) { "Working..." } else { "Ask" }, "Ask ${infinitzoom.ask.AGENT} (A)", lit(a.ask.open || a.ask.running is .Some(_)), if a.ask.open { infinitzoom.app.Msg.CloseAsk } else { infinitzoom.app.Msg.Ask })
                 v.text("count", infinitzoom.lesson.counted(a.board, a.selected), plain)
                 if !length.is_empty() { v.text("length", length, plain) }
                 if missing > 0 { v.text("missing", "$missing to add", needed) }
@@ -242,7 +246,7 @@ priv fn lit(on: bool) -> u32 { if on { infinitzoom.look.MARK } else { infinitzoo
 priv fn draw_side_tools(a: infinitzoom.app.App, mut v: ui.View<infinitzoom.app.Msg>) {
     let place = v.style(layer(a, 0.0, 0.0))
     let bar = v.style(ui.Style { pad: ui.Insets.all(5.0), ..infinitzoom.look.panel(14.0) })
-    v.col("side", ui.Box { w: fixed(free_width(a)), h: fixed(a.window_h.to_f32()), justify: .Center, align: .End, style: place }) { mut v =>
+    v.col("side", ui.Box { w: fixed(open_width(a)), h: fixed(a.window_h.to_f32()), justify: .Center, align: .End, style: place }) { mut v =>
         v.col("side-bar", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 3.0, style: bar }) { mut v =>
             icon_tool(mut v, "laser", "cursorarrow.rays", "Laser pointer (L)", lit(a.mark is .Laser), .Pick(.Laser))
             icon_tool(mut v, "pen", "pencil.tip", "Draw (D)", lit(a.mark is .Pen), .Pick(.Pen))
@@ -273,7 +277,7 @@ priv fn draw_record(a: infinitzoom.app.App, mut v: ui.View<infinitzoom.app.Msg>)
     let place = v.style(layer(a, left_edge(a), 0.0))
     let box = v.style(ui.Style { pad: ui.Insets.all(12.0), ..infinitzoom.look.panel(14.0) })
     let head = v.style(ui.Style { pad: ui.Insets.xy(8.0, 2.0), ..infinitzoom.look.words(20.0, infinitzoom.look.FACE_HEAD, infinitzoom.look.INK) })
-    v.col("record-place", ui.Box { w: fixed(free_width(a)), h: fixed(a.window_h.to_f32() - 64.0), justify: .End, align: .Center, style: place }) { mut v =>
+    v.col("record-place", ui.Box { w: fixed(open_width(a)), h: fixed(a.window_h.to_f32() - 64.0), justify: .End, align: .Center, style: place }) { mut v =>
         v.col("record-box", ui.Box { w: fixed(360.0), h: .Hug, gap: 4.0, style: box }) { mut v =>
             v.text("title", "Record this lesson", head)
             choice(mut v, "camera", "Camera", "Drag it. Right-click for shapes and looks.", !(a.face is .Off), .ToggleFace)
@@ -292,7 +296,7 @@ priv fn draw_agents(a: infinitzoom.app.App, mut v: ui.View<infinitzoom.app.Msg>)
     let body = v.style(ui.Style { pad: ui.Insets.xy(8.0, 2.0), ..infinitzoom.look.words(13.5, infinitzoom.look.FACE_BODY, infinitzoom.look.MUTED) })
     v.col("agents-place", ui.Box { w: .Hug, h: fixed(a.window_h.to_f32()), justify: .End, style: place }) { mut v =>
         v.col("agents", ui.Box { w: fixed(400.0), h: .Hug, gap: 6.0, style: box }) { mut v =>
-            v.text("title", "Plan with an AI agent", head)
+            v.text("title", "Use it from a terminal", head)
             v.text_box("about", infinitzoom.host.worded("Your agent can plan a lesson, lay out cards, write scripts and run the board while you teach. You see every change and Cmd Z takes it back."), fixed(376.0), .Hug, body)
             choice(mut v, "allow", "Let agents use this app", "Recording and deleting a board always ask you first.", a.agents_allowed, .ToggleAgents)
             if a.agents_allowed {
@@ -308,13 +312,89 @@ priv fn draw_agents(a: infinitzoom.app.App, mut v: ui.View<infinitzoom.app.Msg>)
     }
 }
 
+priv fn quick(mut v: ui.View<infinitzoom.app.Msg>, key: str, label: str, words: str) {
+    tool(mut v, key, "arrow.up.right", label, false, .AskQuick(words.clone()))
+}
+
+priv fn draw_ask_starters(a: infinitzoom.app.App, mut v: ui.View<infinitzoom.app.Msg>) {
+    if a.asked_about() is .Some(_) {
+        quick(mut v, "live", "Make this interactive", "Make this card interactive: something I can click or try while I explain it.")
+        quick(mut v, "quiz", "Add a quiz after it", "Add an interactive quiz card after this one that checks the viewer understood it.")
+        quick(mut v, "script", "Write what to say", "Write the spoken script for this card.")
+        return
+    }
+    if a.board.items.is_empty() { return }
+    quick(mut v, "review", "Check the lesson", "Check this lesson: the order, what is missing and anything too crowded to read on video. Fix what you can.")
+    quick(mut v, "scripts", "Write every script", "Write a spoken script for every card that has none.")
+}
+
+priv fn draw_ask(a: infinitzoom.app.App, mut v: ui.View<infinitzoom.app.Msg>) {
+    let wide = infinitzoom.app.ASK_W.to_f32()
+    let inner = wide - 24.0
+    let top = 12.0 + head_room(a)
+    let tall = a.window_h.to_f32() - top - 12.0 - foot(a)
+    let place = v.style(ui.Style { pad: ui.Insets { left: 0.0, top, right: 12.0, bottom: 0.0 }, blocks_input: false, overlay: true })
+    let box = v.style(ui.Style { pad: ui.Insets.all(12.0), ..infinitzoom.look.panel(14.0) })
+    let head = v.style(ui.Style { pad: ui.Insets.xy(8.0, 4.0), ..infinitzoom.look.words(20.0, infinitzoom.look.FACE_HEAD, infinitzoom.look.INK) })
+    let muted = v.style(ui.Style { pad: ui.Insets.xy(8.0, 2.0), ..infinitzoom.look.words(13.5, infinitzoom.look.FACE_BODY, infinitzoom.look.MUTED) })
+    let said = v.style(ui.Style { pad: ui.Insets.xy(8.0, 3.0), ..infinitzoom.look.words(14.0, infinitzoom.look.FACE_BODY, infinitzoom.look.INK) })
+    let mine = v.style(ui.Style { pad: ui.Insets.xy(10.0, 8.0), radius: 9.0, bg: .Some(infinitzoom.look.faded(infinitzoom.look.MARK, 0.035)), ..infinitzoom.look.words(14.0, infinitzoom.look.FACE_STRONG, infinitzoom.look.INK) })
+    let trouble = v.style(ui.Style { pad: ui.Insets.xy(8.0, 3.0), ..infinitzoom.look.words(14.0, infinitzoom.look.FACE_STRONG, infinitzoom.look.DANGER) })
+    let field = v.style(ui.Style { pad: ui.Insets.xy(12.0, 8.0), radius: 8.0, bg: .Some(infinitzoom.look.color(infinitzoom.look.STAGE)), ..infinitzoom.look.words(14.0, infinitzoom.look.FACE_BODY, infinitzoom.look.INK) })
+    let busy = a.ask.running is .Some(_)
+    let card = a.asked_about()
+    let about = if card is .Some(c) { "About: ${c.title}" } else { "About the whole board" }
+    v.col("ask-place", ui.Box { w: fixed(free_width(a)), h: .Hug, align: .End, style: place }) { mut v =>
+        v.col("ask", ui.Box { w: fixed(wide), h: fixed(tall), gap: 8.0, style: box }) { mut v =>
+            v.row("top", ui.Box { align: .Center, justify: .SpaceBetween }) { mut v =>
+                v.text("title", "Ask ${infinitzoom.ask.AGENT}", head)
+                v.row("tools", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 2.0 }) { mut v =>
+                    if !a.ask.asked.is_empty() { icon_tool(mut v, "new", "plus", "New conversation", infinitzoom.look.MUTED, .AskNew) }
+                    icon_tool(mut v, "setup", "terminal", "Use it from a terminal", infinitzoom.look.MUTED, .ToggleAgentPanel)
+                    icon_tool(mut v, "close", "xmark", "Close (Escape)", infinitzoom.look.MUTED, .CloseAsk)
+                }
+            }
+            v.scroll("talk", ui.Box { h: .Fill, gap: 6.0 }) { mut v =>
+                if a.ask.asked.is_empty() {
+                    v.text_box("intro", "Say what you want on this board and it happens here while you watch.", fixed(inner), .Hug, muted)
+                    if a.agents_allowed { draw_ask_starters(a, mut v) }
+                } else {
+                    v.text_box("asked", a.ask.asked, fixed(inner), .Hug, mine)
+                    let shown = a.ask.shown()
+                    for i in 0..shown.len() {
+                        v.row_ix(i, ui.Box { h: .Hug }) { mut v => v.text_box("part", shown[i].words, fixed(inner), .Hug, if shown[i].step { muted } else { said }) }
+                    }
+                    if busy { v.text("busy", "Working...", muted) }
+                    if !a.ask.trouble.is_empty() { v.text_box("trouble", a.ask.trouble, fixed(inner), .Hug, trouble) }
+                    if a.ask.signed_out { tool(mut v, "shell", "terminal", "Open a terminal", true, .Use(.Terminal)) }
+                    if a.ask.missing { tool(mut v, "connect", "terminal", "Connect another app", false, .ToggleAgentPanel) }
+                }
+            }
+            if !a.agents_allowed {
+                choice(mut v, "allow", "Let agents use this app", "Turn this on to ask from here.", false, .ToggleAgents)
+            } else {
+                v.text("about", shortened(about, inner), muted)
+                v.row("say", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 6.0 }) { mut v =>
+                    v.text_field("words", if a.ask.asked.is_empty() { "What should change?" } else { "Reply" }, a.ask_field, ui.FieldSpec { w: fixed(inner - 42.0), h: fixed(38.0), style: field }) { move change => .AskChanged(move change) }
+                    v.on_key(.Enter, ui.Mods {}, .AskSend)
+                    if busy {
+                        icon_tool(mut v, "stop", "stop.fill", "Stop", infinitzoom.look.DANGER, .AskStop)
+                    } else {
+                        icon_tool(mut v, "send", "arrow.up.circle.fill", "Send", infinitzoom.look.MARK, .AskSend)
+                    }
+                }
+            }
+        }
+    }
+}
+
 priv fn draw_question(a: infinitzoom.app.App, mut v: ui.View<infinitzoom.app.Msg>) {
     let .Some(q) = a.question else { return }
     let place = v.style(layer(a, if a.presenting { 12.0 } else { left_edge(a) }, 72.0 + head_room(a)))
     let box = v.style(ui.Style { pad: ui.Insets.all(16.0), ..infinitzoom.look.panel(14.0) })
     let words = v.style(infinitzoom.look.words(16.0, infinitzoom.look.FACE_STRONG, infinitzoom.look.INK))
     let yes = if q.wish is .Delete { .. } { infinitzoom.host.worded("Move to Trash") } else { "Start recording" }
-    v.col("question-place", ui.Box { w: fixed(free_width(a)), h: .Hug, align: .Center, style: place }) { mut v =>
+    v.col("question-place", ui.Box { w: fixed(open_width(a)), h: .Hug, align: .Center, style: place }) { mut v =>
         v.col("question", ui.Box { w: fixed(420.0), h: .Hug, gap: 14.0, style: box }) { mut v =>
             v.text_box("text", q.text, fixed(388.0), .Hug, words)
             v.row("answers", ui.Box { w: .Fill, h: .Hug, justify: .End, gap: 6.0 }) { mut v =>
@@ -423,9 +503,10 @@ priv fn draw_item_bar(a: infinitzoom.app.App, mut v: ui.View<infinitzoom.app.Msg
     let .Some(id) = a.selected else { return }
     let .Some(item) = a.board.item(id) else { return }
     let r = a.camera.to_screen(a.viewport(), item.area)
-    let left = left_edge(a)
-    let half: f64 = if item.kind is .Code { 335.0 } else if item.kind.is_written() { 290.0 } else { 210.0 }
-    let middle = std.num.clamp<f64>(r.center_x(), left.to_f64() + half, std.num.max<f64>(free_width(a).to_f64() - half - 12.0, left.to_f64() + half))
+    let half: f64 = if item.kind is .Code { 375.0 } else if item.kind.is_written() { 330.0 } else { 250.0 }
+    let cramped = a.ask.open && (open_width(a) - left_edge(a)).to_f64() < half * 2.0 + 12.0
+    let left = if cramped { 12.0f32 } else { left_edge(a) }
+    let middle = std.num.clamp<f64>(r.center_x(), left.to_f64() + half, std.num.max<f64>(open_width(a).to_f64() - half - 12.0, left.to_f64() + half))
     let top = std.num.clamp<f64>(r.y - 62.0, 12.0 + infinitzoom.app.title_height(), std.num.max<f64>(a.window_h - 140.0 - infinitzoom.app.STATUS_H, 12.0 + infinitzoom.app.title_height()))
     let place = v.style(ui.Style { pad: ui.Insets { left: 0.0, top: top.to_f32(), right: 0.0, bottom: 0.0 }, blocks_input: false, overlay: true })
     let bar = v.style(ui.Style { pad: ui.Insets.xy(6.0, 0.0), ..infinitzoom.look.panel(12.0) })
@@ -438,6 +519,8 @@ priv fn draw_item_bar(a: infinitzoom.app.App, mut v: ui.View<infinitzoom.app.Msg
                 icon_tool(mut v, "reload", "arrow.clockwise", "Reload", infinitzoom.look.INK, .PageAction(2))
                 divider(mut v, "d0")
             }
+            tool(mut v, "ask", "text.bubble", "Ask", false, .Ask)
+            divider(mut v, "d2")
             match item.kind {
                 .Note => {
                     tool(mut v, "edit", "pencil", "Write", false, .Edit)
@@ -494,7 +577,7 @@ priv fn draw_address(a: infinitzoom.app.App, mut v: ui.View<infinitzoom.app.Msg>
     let place = v.style(ui.Style { ..layer(a, left_edge(a), 0.0) })
     let box = v.style(ui.Style { pad: ui.Insets.all(10.0), ..infinitzoom.look.panel(14.0) })
     let field = v.style(ui.Style { pad: ui.Insets.xy(12.0, 8.0), radius: 8.0, bg: .Some(infinitzoom.look.color(infinitzoom.look.STAGE)), ..infinitzoom.look.words(15.0, infinitzoom.look.FACE_BODY, infinitzoom.look.INK) })
-    v.col("address-place", ui.Box { w: fixed(free_width(a)), h: fixed(a.window_h.to_f32() - 64.0), justify: .End, align: .Center, style: place }) { mut v =>
+    v.col("address-place", ui.Box { w: fixed(open_width(a)), h: fixed(a.window_h.to_f32() - 64.0), justify: .End, align: .Center, style: place }) { mut v =>
         v.row("address", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 8.0, style: box }) { mut v =>
             v.text_field("url", "Type a web address or a search", a.address_field, ui.FieldSpec { w: fixed(380.0), h: fixed(38.0), style: field }) { move change => .AddressChanged(move change) }
             v.on_key(.Enter, ui.Mods {}, .AddAddress)
@@ -539,10 +622,11 @@ priv fn draw_welcome(a: infinitzoom.app.App, mut v: ui.View<infinitzoom.app.Msg>
     let place = v.style(ui.Style { pad: ui.Insets { left: left_edge(a), top: 0.0, right: 12.0, bottom: 60.0 }, blocks_input: false, overlay: true })
     let head = v.style(infinitzoom.look.words(40.0, infinitzoom.look.FACE_HEAD, infinitzoom.look.INK))
     let body = v.style(infinitzoom.look.words(16.0, infinitzoom.look.FACE_BODY, infinitzoom.look.MUTED))
-    v.col("welcome", ui.Box { w: fixed(free_width(a)), h: fixed(a.window_h.to_f32()), align: .Center, justify: .Center, gap: 12.0, style: place }) { mut v =>
+    v.col("welcome", ui.Box { w: fixed(open_width(a)), h: fixed(a.window_h.to_f32()), align: .Center, justify: .Center, gap: 12.0, style: place }) { mut v =>
         v.text("head", "Drop your lesson here", head)
         v.text("one", "Drag in images, videos, PDFs, HTML or code, or paste a link. Double-click anywhere to write a note.", body)
         v.text("two", "Click anything to fly to it. Press Escape to see the whole board again.", body)
+        v.text("three", "Or press A and say what the lesson should teach.", body)
     }
 }
 
@@ -565,7 +649,7 @@ priv fn draw_player(a: infinitzoom.app.App, mut v: ui.View<infinitzoom.app.Msg>)
     let done = v.style(ui.Style { bg: .Some(infinitzoom.look.color(infinitzoom.look.ACCENT)), radius: 3.0 })
     let wide: f32 = 340.0
     let part = if p.length > 0.0 { std.num.clamp<f64>(p.at / p.length, 0.0, 1.0) } else { 0.0 }
-    v.col("player-place", ui.Box { w: fixed(free_width(a)), h: fixed(a.window_h.to_f32() - 60.0), justify: .End, align: .Center, style: place }) { mut v =>
+    v.col("player-place", ui.Box { w: fixed(open_width(a)), h: fixed(a.window_h.to_f32() - 60.0), justify: .End, align: .Center, style: place }) { mut v =>
         v.row("player", ui.Box { w: .Hug, h: fixed(46.0), align: .Center, gap: 8.0, style: bar }) { mut v =>
             icon_tool(mut v, "toggle", if p.running { "pause.fill" } else { "play.fill" }, if p.running { "Pause" } else { "Play" }, infinitzoom.look.INK, .TogglePlay)
             v.text("at", clock(p.at), words)
@@ -599,7 +683,7 @@ priv fn draw_notice(a: infinitzoom.app.App, mut v: ui.View<infinitzoom.app.Msg>)
     let place = v.style(layer(a, 12.0, 24.0 + head_room(a)))
     let box = v.style(ui.Style { pad: ui.Insets.xy(16.0, 12.0), ..infinitzoom.look.panel(12.0) })
     let words = v.style(infinitzoom.look.words(14.0, infinitzoom.look.FACE_BODY, infinitzoom.look.INK))
-    v.col("notice-place", ui.Box { w: fixed(free_width(a)), h: .Hug, align: .Center, style: place }) { mut v =>
+    v.col("notice-place", ui.Box { w: fixed(open_width(a)), h: .Hug, align: .Center, style: place }) { mut v =>
         v.row("notice", ui.Box { w: .Hug, h: .Hug, style: box }) { mut v => v.text("text", text, words) }
         v.on_click(.DismissNotice)
     }

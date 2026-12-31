@@ -1,0 +1,218 @@
+namespace infinitzoom.ask
+
+pub const ITEM: u64 = 999_999_999
+pub const FILE: str = "ask.txt"
+pub const AGENT: str = "Claude Code"
+priv const MISSING: i64 = 213
+priv const TIMED_OUT: i64 = -1
+priv const TOO_MUCH: i64 = -2
+priv const STOPPED: i64 = -3
+priv const TOOLS: str = "mcp__infinitzoom"
+priv const SHOWN_STEPS: u64 = 4
+
+pub struct Part { pub words: str, pub step: bool }
+
+@derive(Eq, Show)
+pub struct Card { pub id: u64, pub title: str, pub kind: str }
+
+pub struct Chat {
+    pub open: bool = false
+    pub asked: str = ""
+    pub parts: Vec<Part> = []
+    pub trouble: str = ""
+    pub missing: bool = false
+    pub signed_out: bool = false
+    pub session: str = ""
+    pub running: Option<u64> = .None
+}
+
+pub struct Reading {
+    pub session: str = ""
+    pub parts: Vec<Part> = []
+    pub finished: bool = false
+    pub failure: str = ""
+    pub noise: str = ""
+}
+
+pub fn folder(root: str) -> str { std.path.join(root, "ask") }
+
+pub fn config(program: str, root: str) -> str {
+    "{\"mcpServers\":{\"infinitzoom\":{\"command\":${std.json.encode(program)},\"args\":[\"mcp\"],\"env\":{\"INFINITZOOM_HOME\":${std.json.encode(root)}}}}}"
+}
+
+pub fn is_session(id: str) -> bool {
+    let bytes = std.bytes.of_str(id)
+    if bytes.len() == 0 || bytes.len() > 64 { return false }
+    for i in 0..bytes.len() {
+        let b = bytes[i]
+        let fine = (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '-'
+        if !fine { return false }
+    }
+    true
+}
+
+priv fn sh_quoted(text: str) -> str { "'${std.text.replace(text, "'", "'\\''")}'" }
+
+priv fn flags(session: str) -> str {
+    let resume = if is_session(session) { " --resume $session" } else { "" }
+    "-p --output-format stream-json --verbose --mcp-config mcp.json --strict-mcp-config --tools \"\" --allowedTools $TOOLS$resume"
+}
+
+pub fn script_on(on: std.os.Os, root: str, session: str) -> str {
+    if on is .Windows {
+        let place = folder(root).replace("%", "%%")
+        return "(where claude >nul 2>nul || exit $MISSING)\ncd /d \"$place\" || exit 1\ncall claude ${flags(session)} < \"%~dp0$FILE\" 2>&1"
+    }
+    "command -v claude >/dev/null 2>&1 || exit $MISSING\nasked=\"$$PWD/$FILE\"\ncd ${sh_quoted(folder(root))} || exit 1\nenv -u CLAUDECODE claude ${flags(session)} < \"$$asked\" 2>&1 | grep --line-buffered -v -e '\"type\":\"user\"' -e '\"subtype\":\"hook_'"
+}
+
+pub fn prompt(board: str, board_id: str, card: Option<Card>, words: str) -> str {
+    let looking = if card is .Some(c) {
+        "They are looking at the card \"${c.title}\" (id ${c.id}, ${c.kind}). \"This\", \"this slide\" and \"here\" mean that card."
+    } else {
+        "No card is selected, so they mean the whole board."
+    }
+    "You are answering from a small window inside infinitZoom, next to the person's lesson board. Use the infinitzoom tools to do what they ask, right away. Reply in one to three short plain sentences with no headings, lists or Markdown. Ask one question only when you can't sensibly guess.\nWhen they want something interactive, make an html card with buttons, inputs or sliders and a script, so the presenter can click it live.\nBoard: \"$board\" (id $board_id).\n$looking\n\nThey wrote:\n$words\n"
+}
+
+pub fn step_words(tool: str) -> str {
+    match std.text.replace(tool, "mcp__infinitzoom__", "") {
+        "get_board" | "list_boards" | "get_status" | "get_recording" => "Reading the board"
+        "look" => "Checking how it looks"
+        "create_lesson" => "Laying out the lesson"
+        "add_section" => "Adding a section"
+        "add_cards" => "Adding cards"
+        "update_card" => "Changing a card"
+        "move_card" => "Moving a card"
+        "remove_cards" => "Removing cards"
+        "update_board" => "Renaming the board"
+        "tidy_board" => "Tidying the board"
+        "undo" => "Taking a change back"
+        "open_board" => "Opening a board"
+        "delete_board" => "Asking to delete a board"
+        "go_to" => "Moving around the board"
+        "present" => "Presenting"
+        "play_video" => "Playing the video"
+        "start_recording" => "Asking to record"
+        "control_recording" => "Controlling the recording"
+        _ => "Working"
+    }
+}
+
+priv fn text_at(v: std.json.Value, key: str) -> str { (v.get(key) ?? std.json.Value.Null).as_str() ?? "" }
+
+priv fn add_step(mut parts: Vec<Part>, words: str) {
+    if parts.len() > 0 {
+        let last = parts.len() - 1
+        if parts[last].step && parts[last].words == words { return }
+    }
+    parts.push(Part { words: words.clone(), step: true })
+}
+
+pub fn read(output: str) -> Reading {
+    let found = Reading {}
+    for line in std.text.lines(output) {
+        let clean = line.trim()
+        if clean.is_empty() { continue }
+        if !clean.starts_with("{") { found.noise = clean; continue }
+        let value = std.json.decode<std.json.Value>(clean) catch { _ => continue }
+        let session = text_at(value, "session_id")
+        if is_session(session) { found.session = session }
+        match text_at(value, "type") {
+            "assistant" => {
+                let message = value.get("message") ?? std.json.Value.Null
+                if (message.get("content") ?? std.json.Value.Null) is .List { items } {
+                    for i in 0..items.len() {
+                        match text_at(items[i], "type") {
+                            "text" => {
+                                let words = text_at(items[i], "text").replace("**", "").trim()
+                                if !words.is_empty() { found.parts.push(Part { words, step: false }) }
+                            }
+                            "tool_use" => add_step(mut found.parts, step_words(text_at(items[i], "name")))
+                            _ => ()
+                        }
+                    }
+                }
+            }
+            "result" => {
+                found.finished = true
+                if (value.get("is_error") ?? std.json.Value.Null).as_bool() == .Some(true) {
+                    let why = text_at(value, "result")
+                    found.failure = if why.is_empty() { "$AGENT couldn't finish that." } else { why }
+                }
+            }
+            _ => ()
+        }
+    }
+    found
+}
+
+pub fn Chat.begin(mut c: Chat, words: str, token: u64) {
+    c.asked = words.clone()
+    c.parts = []
+    c.trouble = ""
+    c.missing = false
+    c.signed_out = false
+    c.running = .Some(token)
+}
+
+pub fn Chat.hear(mut c: Chat, token: u64, running: bool, code: i64, output: str) -> bool {
+    if c.running != .Some(token) { return false }
+    let found = read(output)
+    if !found.session.is_empty() { c.session = found.session.clone() }
+    c.parts = []
+    for part in found.parts { c.parts.push(Part { words: part.words.clone(), step: part.step }) }
+    if running { return false }
+    c.running = .None
+    c.missing = code == MISSING
+    c.signed_out = found.failure.contains("/login") || found.noise.contains("/login")
+    if c.signed_out { c.parts = [] }
+    c.trouble = if c.signed_out {
+        "$AGENT isn't signed in. Open a terminal, run claude, sign in, then send it again."
+    } else if found.noise.contains("unknown option") {
+        "Your $AGENT is too old for this. Run claude update in a terminal, then send it again."
+    } else if c.missing {
+        "$AGENT isn't installed, or your terminal can't find it."
+    } else if code == STOPPED {
+        "Stopped."
+    } else if code == TIMED_OUT {
+        "That took more than 15 minutes, so it was stopped."
+    } else if code == TOO_MUCH {
+        "That reply grew too long, so it was stopped."
+    } else if !found.failure.is_empty() {
+        found.failure.clone()
+    } else if !found.finished {
+        if found.noise.is_empty() { "$AGENT ended without an answer. Send it again." } else { found.noise.clone() }
+    } else {
+        ""
+    }
+    if !c.trouble.is_empty() && output.contains("No conversation found") { c.session = "" }
+    true
+}
+
+pub fn Chat.stop(mut c: Chat) {
+    c.running = .None
+    c.trouble = "Stopped."
+}
+
+pub fn Chat.clear(mut c: Chat) {
+    c.asked = ""
+    c.parts = []
+    c.trouble = ""
+    c.missing = false
+    c.signed_out = false
+    c.session = ""
+    c.running = .None
+}
+
+pub fn Chat.shown(c: Chat) -> Vec<Part> {
+    let steps: u64 = 0
+    for part in c.parts { if part.step { steps += 1 } }
+    let skip = if steps > SHOWN_STEPS { steps - SHOWN_STEPS } else { 0 }
+    let kept: Vec<Part> = []
+    for part in c.parts {
+        if part.step && skip > 0 { skip -= 1; continue }
+        kept.push(Part { words: part.words.clone(), step: part.step })
+    }
+    kept
+}

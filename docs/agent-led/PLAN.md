@@ -12,6 +12,10 @@
 | Delete a board | `delete_board` | You, in the app. It goes to the Trash |
 | Grant camera, microphone and screen access | None | You, in your system's settings |
 
+## Asking from inside the app
+
+The Ask window runs Claude Code on your computer for you, with only the tools above. It has no shell, file or web tools there, and the same questions come up before a recording or a deleted board. One request can run for 15 minutes.
+
 ## How a lesson gets made
 
 1. You ask your agent for a lesson on a topic. It calls `create_lesson`, and the board fills in while you watch.

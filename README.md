@@ -24,8 +24,8 @@ scripts/make-linux.sh
 You need Docker, and the script works from a Mac too. It puts a `.deb`, an `.rpm` and a `.tar.gz` in `dist/linux`, built for the processor you're on. Add `x86_64` or `arm64` to choose one.
 
 ```
-sudo apt install ./dist/linux/infinitzoom_0.0.7_amd64.deb
-sudo dnf install ./dist/linux/infinitzoom-0.0.7-1.x86_64.rpm
+sudo apt install ./dist/linux/infinitzoom_0.0.12_amd64.deb
+sudo dnf install ./dist/linux/infinitzoom-0.0.12-1.x86_64.rpm
 ```
 
 It needs glibc 2.38, so Ubuntu 24.04, Fedora 39 or anything newer. The archive runs from wherever you unpack it, but you have to install GTK 3, WebKitGTK 4.1 and GStreamer yourself. Recording needs an H.264 encoder: `gstreamer1.0-plugins-ugly` on Ubuntu, `gstreamer1-plugin-openh264` on Fedora. On a Wayland desktop the app runs through XWayland.
@@ -104,9 +104,15 @@ A dashed circle in the list is a planned card: a placeholder for something you s
 
 To show a note's bullets one at a time, select the note and click the bullet button. While you present, Right shows the next bullet before it moves to the next card.
 
-## Work with an AI agent
+## Ask without leaving the app
 
-Click Agent in the bottom left corner, copy the setup for Claude Code or another app that speaks MCP, and paste it there. For Claude Code it's one command:
+If you have [Claude Code](https://claude.com/claude-code) installed and signed in, press A, or click Ask in the bottom left corner or above a card. A window opens beside the board. Say what you want, "make this interactive" for example, and watch it happen on the card. Reply in the same window and it remembers what you were talking about. Stop ends a request that's running.
+
+It uses your own Claude Code and its plan. From this window it can only work on your boards: it has no shell and can't edit files. The window is hidden while you present.
+
+## Work with an AI agent in a terminal
+
+To drive the app from a terminal or another app that speaks MCP, open the window, click the terminal icon at its top, copy the setup and paste it there. For Claude Code it's one command:
 
 ```
 claude mcp add --scope user infinitzoom -- "/path/to/infinitZoom.app/Contents/MacOS/infinitZoom" mcp
@@ -154,6 +160,7 @@ To play part of a video, pause at the right moment and use the two arrow buttons
 | N, F, W, S | New note, media file, website, section |
 | E, I, M | New HTML design, code, Markdown page |
 | G | Run the code on a card, or stop it |
+| A | Ask Claude Code |
 | Left, Right, Page Up, Page Down | Previous or next item |
 | Space, Return | Play or pause a video, edit a note, HTML, code or Markdown |
 | Escape | Finish editing, or go back to the whole board |
@@ -215,6 +222,7 @@ The version number for every package comes from `VERSION` in `src/wire.blood`.
 - `packaging` holds the build files for each system, and `assets/licenses` the licences that ship with the app
 - `src/look.blood` has every color of the interface; the native panels repeat them
 - `src/lesson.blood` and `src/timeline.blood` hold the rules for plans, layout, chapters and captions
+- `src/ask.blood` builds what the Ask window sends to Claude Code and reads what comes back, with tests in `ask_tests.blood`
 - `src/tools.blood` lists the agent tools, `src/wire.blood` is the MCP server and command line, `src/agent.blood` carries out the calls
 
 Run the tests with `blood test`.

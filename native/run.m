@@ -6,14 +6,15 @@
 #include <sys/wait.h>
 #import "stage.h"
 
-static const NSTimeInterval kLongestRun = 30;
-static const NSUInteger kMostOutput = 262144;
+static const NSTimeInterval kLongestRun = 30, kLongestPatientRun = 900;
+static const NSUInteger kMostOutput = 262144, kMostPatientOutput = 8388608;
 static const NSTimeInterval kReportEvery = 0.15;
 
 @interface IZRun : NSObject
 @property uint64_t token;
 @property(atomic) BOOL stopped;
 @property(atomic) pid_t pid;
+@property NSUInteger room;
 @end
 @implementation IZRun
 @end
@@ -69,11 +70,11 @@ static pid_t launch(NSArray<NSString *> *words, NSString *folder, NSDictionary<N
     return pid;
 }
 
-static BOOL drain(int reader, NSMutableData *into) {
+static BOOL drain(int reader, NSMutableData *into, NSUInteger room) {
     char block[16384];
     BOOL found = NO;
     ssize_t count;
-    while (into.length < kMostOutput && (count = read(reader, block, sizeof block)) > 0) {
+    while (into.length < room && (count = read(reader, block, sizeof block)) > 0) {
         [into appendBytes:block length:(NSUInteger)count];
         found = YES;
     }
@@ -89,7 +90,7 @@ static int follow(IZRun *run, int reader, NSMutableData *output, NSTimeInterval 
         struct pollfd watch = { .fd = reader, .events = POLLIN };
         poll(&watch, 1, 50);
         if (watch.revents & POLLHUP) usleep(5000);
-        news = drain(reader, output) || news;
+        news = drain(reader, output, run.room) || news;
         if (news && report && -told.timeIntervalSinceNow > kReportEvery) {
             report();
             told = [NSDate date];
@@ -97,10 +98,10 @@ static int follow(IZRun *run, int reader, NSMutableData *output, NSTimeInterval 
         }
         if (waitpid(run.pid, &state, WNOHANG) == run.pid) {
             code = WIFEXITED(state) ? WEXITSTATUS(state) : 128 + WTERMSIG(state);
-            drain(reader, output);
+            drain(reader, output, run.room);
             break;
         }
-        code = run.stopped ? -3 : output.length >= kMostOutput ? -2 : -start.timeIntervalSinceNow > longest ? -1 : 0;
+        code = run.stopped ? -3 : output.length >= run.room ? -2 : -start.timeIntervalSinceNow > longest ? -1 : 0;
         if (code == 0) continue;
         kill(-run.pid, SIGKILL);
         waitpid(run.pid, &state, 0);
@@ -118,6 +119,7 @@ static NSString *login_path(void) {
     dispatch_once(&once, ^{
         NSString *shell = NSProcessInfo.processInfo.environment[@"SHELL"] ?: @"/bin/zsh";
         IZRun *run = [IZRun new];
+        run.room = kMostOutput;
         NSMutableData *output = [NSMutableData new];
         int reader = -1;
         run.pid = launch(@[ shell, @"-l", @"-i", @"-c", @"/usr/bin/env" ], NSHomeDirectory(), run_environment(nil), &reader);
@@ -156,7 +158,7 @@ static void stop_everything(void) {
     }
 }
 
-void iz_run(uint64_t item, uint64_t token, const uint8_t *name, size_t name_len, const uint8_t *script, size_t script_len, const uint8_t *code, size_t len) {
+void iz_run(uint64_t item, uint64_t token, uint64_t patient, const uint8_t *name, size_t name_len, const uint8_t *script, size_t script_len, const uint8_t *code, size_t len) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         g_runs = [NSMutableDictionary new];
@@ -166,6 +168,8 @@ void iz_run(uint64_t item, uint64_t token, const uint8_t *name, size_t name_len,
     iz_run_stop(item);
     IZRun *run = [IZRun new];
     run.token = token;
+    run.room = patient ? kMostPatientOutput : kMostOutput;
+    NSTimeInterval longest = patient ? kLongestPatientRun : kLongestRun;
     g_runs[@(item)] = run;
     NSString *file = iz_text(name, name_len), *order = iz_text(script, script_len), *source = iz_text(code, len);
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
@@ -179,7 +183,7 @@ void iz_run(uint64_t item, uint64_t token, const uint8_t *name, size_t name_len,
         int reader = -1, ended = -3;
         if (!run.stopped) {
             run.pid = launch(@[ @"/bin/sh", @"-c", order ], folder, environment, &reader);
-            ended = run.pid ? follow(run, reader, output, kLongestRun, ^{ iz_emit_at(IZ_RAN, item, (double)token, 1, 0, readable(output, folder)); }) : 126;
+            ended = run.pid ? follow(run, reader, output, longest, ^{ iz_emit_at(IZ_RAN, item, (double)token, 1, 0, readable(output, folder)); }) : 126;
         }
         iz_emit_at(IZ_RAN, item, (double)token, 0, ended, [NSString stringWithFormat:@"%f\n%@", -start.timeIntervalSinceNow, readable(output, folder)]);
         [files removeItemAtPath:folder error:nil];

@@ -56,6 +56,9 @@ ICONS = {
     "text.quote": ("regular", "quotes"),
     "trash": ("regular", "trash"),
     "xmark": ("bold", "x"),
+    "arrow.up.circle.fill": ("fill", "arrow-circle-up"),
+    "arrow.up.right": ("bold", "arrow-up-right"),
+    "text.bubble": ("regular", "chat-circle"),
 }
 FILES = {"regular": "Phosphor.ttf", "bold": "Phosphor-Bold.ttf", "fill": "Phosphor-Fill.ttf"}
 EM = 1024

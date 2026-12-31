@@ -1,0 +1,96 @@
+namespace infinitzoom.ask_tests
+
+priv const INIT: str = r#"{"type":"system","subtype":"init","session_id":"abc-123"}"#
+priv const STEP: str = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"mcp__infinitzoom__add_cards","input":{}}]},"session_id":"abc-123"}"#
+priv const SAID: str = r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Added a **quiz**."}]},"session_id":"abc-123"}"#
+priv const DONE: str = r#"{"type":"result","subtype":"success","is_error":false,"result":"Added a quiz.","session_id":"abc-123"}"#
+priv const FAILED: str = r#"{"type":"result","subtype":"success","is_error":true,"result":"Please run /login","session_id":"abc-123"}"#
+
+priv fn chat() -> infinitzoom.ask.Chat {
+    let c = infinitzoom.ask.Chat {}
+    c.begin("add a quiz", 7)
+    c
+}
+
+test "a reply shows what was done and what was said" {
+    let c = chat()
+    assert c.hear(7, false, 0, "$INIT\n$STEP\n$STEP\n$SAID\n$DONE")
+    assert c.parts.len() == 2
+    assert c.parts[0].step && c.parts[0].words == "Adding cards"
+    assert c.parts[1].words == "Added a quiz."
+    assert c.session == "abc-123" && c.trouble.is_empty() && c.running is .None
+}
+
+test "half a line is waited for" {
+    let c = chat()
+    assert !c.hear(7, true, 0, "$INIT\n$STEP\n{\"type\":\"assist")
+    assert c.parts.len() == 1 && c.running == .Some(7)
+}
+
+test "an older run can't write into a newer one" {
+    let c = chat()
+    assert !c.hear(6, false, 0, "$SAID\n$DONE")
+    assert c.parts.is_empty() && c.running == .Some(7)
+}
+
+test "failures say why" {
+    let missing = chat()
+    let _ = missing.hear(7, false, 213, "")
+    assert missing.missing && !missing.trouble.is_empty()
+
+    let refused = chat()
+    let _ = refused.hear(7, false, 0, FAILED)
+    assert refused.signed_out && refused.trouble.contains("isn't signed in")
+
+    let old = chat()
+    let _ = old.hear(7, false, 1, "error: unknown option '--tools'")
+    assert old.trouble.contains("claude update")
+
+    let crashed = chat()
+    let _ = crashed.hear(7, false, 1, "node: out of memory")
+    assert crashed.trouble == "node: out of memory"
+
+    let silent = chat()
+    let _ = silent.hear(7, false, 1, "")
+    assert !silent.trouble.is_empty()
+}
+
+test "a lost conversation starts over" {
+    let c = chat()
+    c.session = "old-1"
+    let _ = c.hear(7, false, 1, "No conversation found with session ID: old-1")
+    assert c.session.is_empty()
+}
+
+test "only a real session id reaches the shell" {
+    assert infinitzoom.ask.is_session("ad313376-c859-4bcc")
+    assert !infinitzoom.ask.is_session("x; rm -rf ~")
+    assert !infinitzoom.ask.script_on(.Linux, "/tmp/boards", "x; rm -rf ~").contains("--resume")
+    assert infinitzoom.ask.script_on(.Linux, "/tmp/boards", "abc-1").contains("--resume abc-1")
+}
+
+test "a folder with a quote stays one word" {
+    let script = infinitzoom.ask.script_on(.MacOs, "/Users/o'neil/Library/Application Support/infinitZoom/boards", "")
+    assert script.contains("cd '/Users/o'\\''neil/Library/Application Support/infinitZoom/boards/ask'")
+}
+
+test "the agent only gets the board tools" {
+    for on in [std.os.Os.MacOs, std.os.Os.Linux, std.os.Os.Windows] {
+        let script = infinitzoom.ask.script_on(on, "/tmp/boards", "")
+        assert script.contains("--strict-mcp-config --tools \"\" --allowedTools mcp__infinitzoom")
+    }
+}
+
+test "the card on screen is what this means" {
+    let words = infinitzoom.ask.prompt("Light", "board-0001", .Some(infinitzoom.ask.Card { id: 3, title: "Key light", kind: "note" }), "make this interactive")
+    assert words.contains("\"Key light\" (id 3, note)") && words.contains("make this interactive")
+    assert infinitzoom.ask.prompt("Light", "board-0001", .None, "check it").contains("whole board")
+}
+
+test "only the last few steps are listed" {
+    let c = chat()
+    for i in 0..9u64 { c.parts.push(infinitzoom.ask.Part { words: "step $i", step: true }) }
+    c.parts.push(infinitzoom.ask.Part { words: "All done.", step: false })
+    let shown = c.shown()
+    assert shown.len() == 5 && shown[0].words == "step 5"
+}

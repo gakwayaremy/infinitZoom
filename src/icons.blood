@@ -49,6 +49,9 @@ pub fn glyph(name: str) -> str {
         "text.quote" => "\u{E02C}"
         "trash" => "\u{E02D}"
         "xmark" => "\u{E02E}"
+        "arrow.up.circle.fill" => "\u{E02F}"
+        "arrow.up.right" => "\u{E030}"
+        "text.bubble" => "\u{E031}"
         _ => ""
     }
 }
