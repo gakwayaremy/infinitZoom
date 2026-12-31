@@ -1,0 +1,17 @@
+title: infinitZoom
+description: A canvas for people who teach on video
+repo: https://github.com/gakwayaremy/infinitZoom
+repository: gakwayaremy/infinitZoom
+markdown: kramdown
+defaults:
+  - scope: { path: "" }
+    values: { layout: doc }
+docs:
+  - { page: start.html, title: Install }
+  - { page: lesson.html, title: Make a lesson }
+  - { page: cards.html, title: "HTML, code and terminals" }
+  - { page: record.html, title: Record }
+  - { page: live.html, title: Go live }
+  - { page: agents.html, title: Work with Claude and agents }
+  - { page: shortcuts.html, title: Shortcuts }
+  - { page: help.html, title: Files and troubleshooting }

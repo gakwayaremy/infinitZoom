@@ -1,0 +1,18 @@
+---
+layout: base
+---
+<div class="docs">
+  <aside>
+    {% for item in site.docs %}<a href="{{ item.page }}"{% if page.url contains item.page %} aria-current="page"{% endif %}>{{ item.title }}</a>
+    {% endfor %}
+  </aside>
+  <main>
+    <h1>{{ page.title }}</h1>
+    {{ content }}
+    <nav class="pager">
+      {% for item in site.docs %}{% if page.url contains item.page %}{% assign here = forloop.index0 %}{% endif %}{% endfor %}
+      {% assign next = here | plus: 1 %}
+      {% if site.docs[next] %}<a href="{{ site.docs[next].page }}">Next: {{ site.docs[next].title }} →</a>{% endif %}
+    </nav>
+  </main>
+</div>

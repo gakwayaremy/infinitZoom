@@ -2,6 +2,15 @@
 
 A canvas for people who teach on video. Put your images, videos, PDFs, websites, HTML designs, code, terminals and notes on one big board, then click anything to fly to it while you record.
 
+![infinitZoom in use: writing a note, running code on a card, opening the record and go live panels, then presenting](site/media/demo.png)
+
+[Website and documentation](https://gakwayaremy.github.io/infinitZoom/) · [Download](https://github.com/gakwayaremy/infinitZoom/releases/latest)
+
+| | |
+|---|---|
+| ![A board with a drawing, notes, a code card and a table](site/media/board.png) Lay the lesson out on one board | ![A code card with its output underneath](site/media/code.png) Run code where it sits |
+| ![Recording, with the outline only the presenter sees](site/media/presenting.png) An outline only you see | ![The Go live panel](site/media/live.png) Go live from the same board |
+
 It's written in [Blood](https://github.com/anomalyco/blood) and runs on macOS 15 or later and on Linux. It also builds for Windows, which has had much less testing; see [Windows](#windows).
 
 ## Run it
@@ -240,6 +249,7 @@ The version number for every package comes from `VERSION` in `src/wire.blood`.
 - `src/lesson.blood` and `src/timeline.blood` hold the rules for plans, layout, chapters and captions
 - `src/ask.blood` builds what the Ask window sends to Claude Code and reads what comes back, with tests in `ask_tests.blood`
 - `src/live.blood` knows the streaming sites and makes the opener and closing cards, with tests in `live_tests.blood`; `native/live.m` streams on a Mac through `native/shared/rtmp.c`, and `native/linux/record.c` streams on Linux
+- `site/` is the website and documentation, published to GitHub Pages by `.github/workflows/pages.yml`
 - `src/tools.blood` lists the agent tools, `src/wire.blood` is the MCP server and command line, `src/agent.blood` carries out the calls
 
 Run the tests with `blood test`.

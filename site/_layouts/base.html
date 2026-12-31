@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% if page.url == "/" or page.url == "/index.html" %}{{ site.title }}: {{ site.description | downcase }}{% else %}{{ page.title }} · {{ site.title }}{% endif %}</title>
+  <meta name="description" content="{{ page.summary | default: site.description }}">
+  <link rel="icon" href="media/icon.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <a class="brand" href="index.html"><img src="media/icon.png" alt="" width="28" height="28">infinitZoom</a>
+    <nav>
+      <a href="start.html">Docs</a>
+      <a href="{{ site.repo }}">GitHub</a>
+      <a class="button small" href="{{ site.repo }}/releases/latest">Download</a>
+    </nav>
+  </header>
+  {{ content }}
+  <footer>
+    <p>infinitZoom is free and open source under the <a href="{{ site.repo }}/blob/main/LICENSE">MIT license</a>. <a href="{{ site.repo }}/issues">Report a problem</a>.</p>
+  </footer>
+</body>
+</html>

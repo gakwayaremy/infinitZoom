@@ -1,0 +1,72 @@
+---
+layout: base
+title: infinitZoom
+---
+<div class="hero">
+  <h1>Teach on video from one big board</h1>
+  <p>Put your pictures, videos, websites, code and notes on a canvas. Click anything to fly to it while you record or stream.</p>
+  <a class="button" id="get" href="{{ site.repo }}/releases/latest">Download</a>
+  <p class="under" id="which">Free and open source, for Mac, Linux and Windows.</p>
+</div>
+
+<div class="wide">
+  <video class="shot" src="media/demo.mp4" poster="media/demo-poster.jpg" controls muted loop autoplay playsinline aria-label="infinitZoom in use: writing a note, running code, choosing record and go live options, then presenting" width="1280" height="782"></video>
+
+  <section class="feature">
+    <div>
+      <h2>Lay the lesson out once</h2>
+      <p>The list on the left is your running order. Present goes full screen and steps through it, and you can always click somewhere else.</p>
+      <p><a href="lesson.html">Make a lesson</a></p>
+    </div>
+    <img class="shot" src="media/board.png" alt="A board with a rainbow drawing, notes, a code card and a table" width="1600" height="983" loading="lazy">
+  </section>
+
+  <section class="feature">
+    <div>
+      <h2>Run code in front of them</h2>
+      <p>Code cards run where they sit, and the output appears under the code. There are terminal cards too.</p>
+      <p><a href="cards.html">HTML, code and terminals</a></p>
+    </div>
+    <img class="shot" src="media/code.png" alt="A Python code card with its output underneath" width="1600" height="983" loading="lazy">
+  </section>
+
+  <section class="feature">
+    <div>
+      <h2>Keep your notes to yourself</h2>
+      <p>While you record, a small outline shows where you are and what comes next. It stays out of the video.</p>
+      <p><a href="record.html">Record a lesson</a></p>
+    </div>
+    <img class="shot" src="media/presenting.png" alt="Recording a card, with the outline and record controls only the presenter sees" width="1600" height="1000" loading="lazy">
+  </section>
+
+  <section class="feature">
+    <div>
+      <h2>Go live from the same board</h2>
+      <p>Paste your stream key once and broadcast to YouTube, Twitch, Facebook, Kick or any RTMP server. Mac and Linux.</p>
+      <p><a href="live.html">Go live</a></p>
+    </div>
+    <img class="shot" src="media/live.png" alt="The Go live panel with YouTube, Twitch, Facebook, Kick and Other" width="1600" height="983" loading="lazy">
+  </section>
+</div>
+
+<script>
+  // Point the button at the newest download for this computer. Without it, the link goes to the release page.
+  (async () => {
+    const agent = navigator.userAgent;
+    if (/Android|iPhone|iPad/.test(agent)) return;
+    const pick = /Mac/.test(agent) ? [/-mac\.dmg$/, "Mac"]
+      : /Windows/.test(agent) ? [/windows-x64-setup\.exe$/, "Windows"]
+      : /Linux/.test(agent) ? [/aarch64|arm64/.test(agent) ? /_arm64\.deb$/ : /_amd64\.deb$/, "Ubuntu"]
+      : null;
+    if (!pick) return;
+    const answer = await fetch("https://api.github.com/repos/gakwayaremy/infinitZoom/releases/latest");
+    if (!answer.ok) return;
+    const release = await answer.json();
+    const file = release.assets.find(one => pick[0].test(one.name));
+    if (!file) return;
+    const button = document.getElementById("get");
+    button.href = file.browser_download_url;
+    button.textContent = "Download for " + pick[1];
+    document.getElementById("which").innerHTML = "Version " + release.tag_name.replace(/^v/, "") + ". <a href=\"start.html\">Other systems and first launch</a>";
+  })();
+</script>

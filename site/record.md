@@ -1,0 +1,32 @@
+---
+title: Record
+---
+![The record panel](media/record.png)
+
+Press R or click **Record**. Choose your camera, microphone and whether to include other apps, then start. After a three second count the board goes full screen and records itself, with the sound of the videos you play.
+
+Recordings are MP4 files in `Movies/infinitZoom` on a Mac, or `Videos/infinitZoom` on Linux and Windows.
+
+## While you record
+
+![What you see while recording](media/presenting.png)
+
+The controls at the top and the outline are yours only. Press K to pause. If you fluff a line, press J: it throws away everything since the current card came on screen, counts to three and records that card again.
+
+## Opener and closing
+
+Turn on **Opener** or **Closing** in the record panel. Each adds a card to the board: a title card made from the board's name and goal, and a "Thanks for watching" card. Double-click one to change it.
+
+A recording starts on the opener, holds it for four seconds and flies to your first card. A card with its own planned time holds that long, and a video plays to its end. When you press Stop, the app flies to the closing, holds it and ends. Press Stop again to end at once.
+
+## What you get with the video
+
+A recording that shows at least two cards for ten seconds or more gets a `chapters.txt` file to paste into a YouTube description. On a Mac, if you recorded your voice, you also get an `.srt` caption file made on your computer.
+
+## Camera
+
+The camera can be a circle or a square you drag, a side panel, or full screen. Press C to go through them, or 1 to 4 to pick one. Right-click it for looks, mirroring and, on a Mac, background blur.
+
+## Include other apps
+
+This records the whole screen. On Linux the recording controls show up in the video, and so do the script and outline if they're open.
