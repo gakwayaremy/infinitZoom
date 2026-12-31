@@ -4,7 +4,7 @@ Architecture: @ARCH@
 Maintainer: infinitZoom <packages@infinitzoom.invalid>
 Installed-Size: @SIZE@
 Depends: @DEPENDS@, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good
-Recommends: gstreamer1.0-plugins-ugly, gstreamer1.0-libav, gstreamer1.0-plugins-bad, gstreamer1.0-pipewire, mesa-vulkan-drivers
+Recommends: gstreamer1.0-plugins-ugly, gstreamer1.0-libav, gstreamer1.0-plugins-bad, glib-networking, gstreamer1.0-pipewire, mesa-vulkan-drivers
 Section: education
 Priority: optional
 Description: Canvas for teaching on video

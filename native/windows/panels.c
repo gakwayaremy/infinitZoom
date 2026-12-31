@@ -702,7 +702,7 @@ static LRESULT CALLBACK hold_bar(HWND window, UINT message, WPARAM w, LPARAM l) 
     if (message == WM_COMMAND && HIWORD(w) == BN_CLICKED) {
         if (LOWORD(w) == BAR_PAUSE) iz_reel_toggle();
         if (LOWORD(w) == BAR_RETAKE) iz_emit_at(IZ_RETAKE, 0, 0, 0, 0, "");
-        if (LOWORD(w) == BAR_STOP) iz_reel_finish();
+        if (LOWORD(w) == BAR_STOP) iz_emit_at(IZ_STOP_ASKED, 0, 0, 0, 0, "");
         return 0;
     }
     if (message == WM_PAINT) {

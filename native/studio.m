@@ -3,6 +3,7 @@
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #import "grade.h"
 #import "stage.h"
+#import "live.h"
 
 enum { TOOL_NONE = 0, TOOL_LASER = 1, TOOL_PEN = 2, TOOL_SPOTLIGHT = 3 };
 enum { CAMERA_OFF = 0, CAMERA_CIRCLE = 1, CAMERA_SQUARE = 2, CAMERA_SIDE = 3, CAMERA_FULL = 4 };
@@ -560,6 +561,9 @@ typedef NS_ENUM(int, IZReel) { IZReelCounting, IZReelRolling, IZReelClosing, IZR
 @property IZReel reel;
 @property double cut, rolledAt;
 @property BOOL whole, mic, done, cancelled, stopping, again;
+// Set while going live: the address, the sender, and why it stopped if it did by itself.
+@property(strong) NSString *url, *broke;
+@property(strong) IZLive *live;
 @property int left, made;
 @end
 
@@ -598,8 +602,9 @@ static NSPanel *g_script_panel;
 - (void)dressButtons {
     BOOL paused = self.reel == IZReelPaused;
     self.pause.title = paused ? @"Resume" : @"Pause";
-    self.pause.enabled = paused || self.reel == IZReelRolling;
-    self.retake.enabled = paused || self.reel == IZReelRolling;
+    BOOL takes = !self.url && (paused || self.reel == IZReelRolling);
+    self.pause.enabled = takes;
+    self.retake.enabled = takes;
 }
 - (NSURL *)pieceFile {
     NSString *name = [NSString stringWithFormat:@".%@ part %d.mp4", self.file.lastPathComponent.stringByDeletingPathExtension, ++self.made];
@@ -678,6 +683,19 @@ static NSPanel *g_script_panel;
         [self holdReel];
     }
 }
+- (void)askStop {
+    iz_emit_at(IZ_STOP_ASKED, 0, 0, 0, 0, @"");
+}
+// The stream stopped by itself: keep the copy, then say why.
+- (void)liveBroke:(NSString *)why {
+    if (self.done) return;
+    if (self.reel != IZReelRolling) {
+        [self failWith:why];
+        return;
+    }
+    self.broke = why;
+    [self finish];
+}
 - (void)askRetake {
     iz_emit_at(IZ_RETAKE, 0, 0, 0, 0, @"");
 }
@@ -712,6 +730,10 @@ static NSPanel *g_script_panel;
             return;
         }
         for (IZPiece *p in pieces) [NSFileManager.defaultManager removeItemAtURL:p.file error:nil];
+        if (self.broke) {
+            [self closeWith:-1 text:[self.broke stringByAppendingString:@" A copy of what you recorded is in your recordings folder."]];
+            return;
+        }
         [self closeWith:2 text:self.file.path];
     });
 }
@@ -734,7 +756,7 @@ static NSPanel *g_script_panel;
     self.clock.frame = NSMakeRect(34, 13, 100, 20);
     self.clock.font = iz_font(NO, 14);
     self.clock.textColor = [NSColor colorWithSRGBRed:0.95 green:0.95 blue:0.95 alpha:1];
-    NSButton *stop = [NSButton buttonWithTitle:@"Stop" target:self action:@selector(finish)];
+    NSButton *stop = [NSButton buttonWithTitle:@"Stop" target:self action:@selector(askStop)];
     stop.frame = NSMakeRect(300, 8, 62, 30);
     stop.bezelColor = [NSColor colorWithCGColor:shade(0xFF4B3A, 1)];
     self.pause = [NSButton buttonWithTitle:@"Pause" target:self action:@selector(togglePause)];
@@ -819,6 +841,15 @@ static NSPanel *g_script_panel;
     setup.captureMicrophone = self.mic;
     setup.ignoreShadowsSingleWindow = YES;
     setup.queueDepth = 6;
+    if (self.url) {
+        // Sites take 1080p at 30 frames; anything more is wasted upload.
+        double fit = MIN(1, MIN(1920 / w, 1080 / h));
+        setup.width = (size_t)(floor(w * fit / 2) * 2);
+        setup.height = (size_t)(floor(h * fit / 2) * 2);
+        setup.minimumFrameInterval = CMTimeMake(1, 30);
+        setup.sampleRate = 48000;
+        setup.channelCount = 2;
+    }
     [NSFileManager.defaultManager createDirectoryAtURL:self.file.URLByDeletingLastPathComponent
                            withIntermediateDirectories:YES
                                             attributes:nil
@@ -826,6 +857,18 @@ static NSPanel *g_script_panel;
     self.stream = [[SCStream alloc] initWithFilter:filter configuration:setup delegate:self];
     [self roll];
     if (self.done) return;
+    if (self.url) {
+        __weak IZRecorder *weak = self;
+        self.live = [[IZLive alloc] initWithURL:self.url width:(int)setup.width height:(int)setup.height broke:^(NSString *why) {
+            [weak liveBroke:why];
+        }];
+        NSError *refused = nil;
+        BOOL fed = [self.stream addStreamOutput:self.live type:SCStreamOutputTypeScreen sampleHandlerQueue:self.live.queue error:&refused] &&
+                   [self.stream addStreamOutput:self.live type:SCStreamOutputTypeAudio sampleHandlerQueue:self.live.queue error:&refused] &&
+                   (!self.mic || [self.stream addStreamOutput:self.live type:SCStreamOutputTypeMicrophone sampleHandlerQueue:self.live.queue error:&refused]);
+        if (!fed) return [self failWith:refused.localizedDescription];
+        [self.live start];
+    }
     [self.stream startCaptureWithCompletionHandler:^(NSError *problem) {
         if (!problem) return;
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -849,7 +892,7 @@ static NSPanel *g_script_panel;
 - (void)tick {
     if (self.reel != IZReelRolling) return;
     int all = (int)[self time];
-    self.clock.stringValue = [NSString stringWithFormat:@"%d:%02d", all / 60, all % 60];
+    self.clock.stringValue = [NSString stringWithFormat:@"%@%d:%02d", self.url ? @"Live " : @"", all / 60, all % 60];
 }
 - (void)recordingOutput:(SCRecordingOutput *)output didFailWithError:(NSError *)error {
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -900,6 +943,8 @@ static NSPanel *g_script_panel;
     if (self.done) return;
     self.done = YES;
     [self.timer invalidate];
+    [self.live stop];
+    self.live = nil;
     [self.stream stopCaptureWithCompletionHandler:^(NSError *error){}];
     [self.panel orderOut:nil];
     self.panel = nil;
@@ -915,9 +960,10 @@ static NSPanel *g_script_panel;
 
 static void keep_camera_in_recording(void) { [g_recorder refilter]; }
 
-void iz_record_start(const uint8_t *path, size_t len, uint64_t whole, uint64_t mic) {
+void iz_record_start(const uint8_t *path, size_t len, const uint8_t *stream, size_t stream_len, uint64_t whole, uint64_t mic) {
     if (g_recorder) return;
     IZRecorder *r = [IZRecorder new];
+    r.url = stream_len ? iz_text(stream, stream_len) : nil;
     r.file = [NSURL fileURLWithPath:iz_text(path, len)];
     r.whole = whole != 0;
     g_recorder = r;
@@ -948,13 +994,17 @@ void iz_record_start(const uint8_t *path, size_t len, uint64_t whole, uint64_t m
 
 void iz_record_stop(void) { [g_recorder finish]; }
 
-void iz_record_pause(void) { [g_recorder holdReel]; }
-
-void iz_record_resume(void) {
-    if (g_recorder.reel == IZReelPaused) [g_recorder countDown];
+void iz_record_pause(void) {
+    if (!g_recorder.url) [g_recorder holdReel];
 }
 
-void iz_record_cut(double at) { [g_recorder retakeFrom:at]; }
+void iz_record_resume(void) {
+    if (!g_recorder.url && g_recorder.reel == IZReelPaused) [g_recorder countDown];
+}
+
+void iz_record_cut(double at) {
+    if (!g_recorder.url) [g_recorder retakeFrom:at];
+}
 
 double iz_record_time(void) { return g_recorder ? [g_recorder time] : 0; }
 

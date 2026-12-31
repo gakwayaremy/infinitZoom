@@ -651,7 +651,7 @@ static struct {
 
 static void pause_pressed(void) { iz_reel_toggle(); }
 static void retake_pressed(void) { iz_emit_at(IZ_RETAKE, 0, 0, 0, 0, ""); }
-static void stop_pressed(void) { iz_reel_finish(); }
+static void stop_pressed(void) { iz_emit_at(IZ_STOP_ASKED, 0, 0, 0, 0, ""); }
 
 static GtkWidget *bar_button(GtkWidget *row, const char *words, const char *tip, void (*press)(void)) {
     GtkWidget *button = gtk_button_new_with_label(words);

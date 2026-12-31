@@ -722,7 +722,8 @@ priv fn play_video(mut a: infinitzoom.app.App, args: Args) -> str needs { infini
 
 priv fn control_recording(mut a: infinitzoom.app.App, args: Args) -> str needs { infinitzoom.stage.Stage } fails { Refused } {
     if a.tape is .Idle { fail Refused { why: "Nothing is recording. Call start_recording to ask the person." } }
-    if args.action == "stop" { infinitzoom.stage.Stage.record_stop(); return "Saving the video. Call get_recording in a few seconds." }
+    if args.action == "stop" { a.finish_take(); return "Saving the video. Call get_recording in a few seconds." }
+    if a.streaming { fail Refused { why: "This is a live stream. It can be stopped, not paused." } }
     if a.tape is .Starting { fail Refused { why: "The recording is still starting. Try again in a few seconds." } }
     match args.action {
         "pause" => { if a.tape is .Paused { fail Refused { why: "It's already paused." } }; a.pause_recording(); "Paused." }

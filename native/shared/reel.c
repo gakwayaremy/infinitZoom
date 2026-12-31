@@ -14,7 +14,7 @@ static struct {
     size_t count;
     int left, made;
     double cut, rolled_at, kept;
-    bool stopping, again;
+    bool stopping, again, live;
 } r;
 
 static void set_state(State state) {
@@ -31,7 +31,7 @@ static void say(const char *clock) {
         free(r.clock);
         r.clock = strdup(clock);
     }
-    r.port->dress_bar(r.clock, r.state == REEL_RESTING, r.state == REEL_RESTING || r.state == REEL_ROLLING);
+    r.port->dress_bar(r.clock, r.state == REEL_RESTING, !r.live && (r.state == REEL_RESTING || r.state == REEL_ROLLING));
 }
 
 static void say_and_free(char *clock) {
@@ -72,7 +72,7 @@ static void count_down(void) {
     iz_reel_tick();
 }
 
-void iz_reel_begin(const IZReelPort *port, const char *file) {
+void iz_reel_begin(const IZReelPort *port, const char *file, bool live) {
     if (!r.lock) r.lock = iz_lock_new();
     free(r.file);
     r.file = strdup(file);
@@ -80,6 +80,7 @@ void iz_reel_begin(const IZReelPort *port, const char *file) {
     r.cut = -1;
     r.made = 0;
     r.stopping = r.again = false;
+    r.live = live;
     port->show_bar();
     count_down();
 }
@@ -105,7 +106,7 @@ void iz_reel_tick(void) {
         else start_piece();
     } else if (r.state == REEL_ROLLING) {
         int all = (int)iz_reel_time();
-        say_and_free(iz_format("%d:%02d", all / 60, all % 60));
+        say_and_free(iz_format("%s%d:%02d", r.live ? "Live " : "", all / 60, all % 60));
     }
 }
 

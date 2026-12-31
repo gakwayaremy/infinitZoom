@@ -4,7 +4,7 @@ Release: 1
 Summary: Canvas for teaching on video
 License: MIT AND OFL-1.1
 Requires: gstreamer1-plugins-base, gstreamer1-plugins-good
-Recommends: gstreamer1-plugins-ugly-free, gstreamer1-plugins-bad-free, gstreamer1-plugin-openh264, gstreamer1-plugin-libav, pipewire-gstreamer, mesa-vulkan-drivers
+Recommends: gstreamer1-plugins-ugly-free, gstreamer1-plugins-bad-free, glib-networking, gstreamer1-plugin-openh264, gstreamer1-plugin-libav, pipewire-gstreamer, mesa-vulkan-drivers
 %global __provides_exclude ^libwgpu_native.*$
 %global __requires_exclude ^libwgpu_native.*$
 %global debug_package %{nil}

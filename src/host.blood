@@ -22,6 +22,7 @@ pub fn title_height(on: std.os.Os) -> f64 { if on is .MacOs { 32.0 } else { 0.0 
 pub fn window_title(on: std.os.Os, board: str) -> str { if on is .MacOs { board.clone() } else { "$board - infinitZoom" } }
 
 pub fn hears_speech(on: std.os.Os) -> bool { on is .MacOs }
+pub fn goes_live(on: std.os.Os) -> bool { !(on is .Windows) }
 
 pub fn worded_for(on: std.os.Os, text: str) -> str {
     if on is .MacOs { return text.clone() }

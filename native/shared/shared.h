@@ -28,6 +28,7 @@ enum {
     IZ_SNAPSHOT = 21,
     IZ_WORDS = 22,
     IZ_RETAKE = 23,
+    IZ_STOP_ASKED = 31,
     IZ_CHOSEN = 24,
     IZ_CAMERA_MENU = 25,
     IZ_SOURCE = 26,
@@ -171,7 +172,7 @@ typedef struct {
     void (*close)(void);
 } IZReelPort;
 
-void iz_reel_begin(const IZReelPort *port, const char *file);
+void iz_reel_begin(const IZReelPort *port, const char *file, bool live);
 void iz_reel_tick(void);
 void iz_reel_rolled(void);
 void iz_reel_piece_closed(double seconds);

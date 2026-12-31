@@ -24,8 +24,8 @@ scripts/make-linux.sh
 You need Docker, and the script works from a Mac too. It puts a `.deb`, an `.rpm` and a `.tar.gz` in `dist/linux`, built for the processor you're on. Add `x86_64` or `arm64` to choose one.
 
 ```
-sudo apt install ./dist/linux/infinitzoom_0.0.14_amd64.deb
-sudo dnf install ./dist/linux/infinitzoom-0.0.14-1.x86_64.rpm
+sudo apt install ./dist/linux/infinitzoom_0.0.19_amd64.deb
+sudo dnf install ./dist/linux/infinitzoom-0.0.19-1.x86_64.rpm
 ```
 
 It needs glibc 2.38, so Ubuntu 24.04, Fedora 39 or anything newer. The archive runs from wherever you unpack it, but you have to install GTK 3, WebKitGTK 4.1 and GStreamer yourself. Recording needs an H.264 encoder: `gstreamer1.0-plugins-ugly` on Ubuntu, `gstreamer1-plugin-openh264` on Fedora. On a Wayland desktop the app runs through XWayland.
@@ -46,7 +46,7 @@ Windows is the least tested version. It has been built and started on a Windows 
 
 Use Ctrl wherever this page says Cmd, and Alt for Option.
 
-Background blur and captions rely on Apple's own frameworks. They're left out on Linux and Windows, along with their controls and the B key.
+Going live works on a Mac and on Linux, not yet on Windows. Background blur and captions rely on Apple's own frameworks. They're left out on Linux and Windows, along with their controls and the B key.
 
 When you include other apps in a recording on Linux, the small recording controls show up in the video, and so do the script and the outline if they're open. The sound of every app is recorded there too, because it can't be limited to the board. Titles in Chinese, Japanese or Korean may show as boxes in the list on the left, though they're fine on the cards.
 
@@ -153,6 +153,22 @@ The script panel is a note for each card. The script panel and the presenter out
 
 To play part of a video, pause at the right moment and use the two arrow buttons in the player to set where the clip starts and ends.
 
+## Open and close it
+
+Turn on Opener or Closing where you start a recording. Each one adds a card to the board: a title card made from the board's name and what the viewer will learn, and a "Thanks for watching" card. Double-click a card to change what it says and how it looks.
+
+A recording then starts on the opener, holds it for four seconds and flies to your first card. A card with its own planned time holds that long, and a video plays to its end. When you press Stop, the app flies to the closing, holds it and ends. Press Stop again to end at once. Arrow keys skip both cards while they're switched on.
+
+## Go live
+
+On a Mac or Linux, press R and click Go live. Pick YouTube, Twitch, Facebook, Kick or Other, paste the stream key from that site, and click Go live. LinkedIn, X, TikTok and other sites that show a server URL and a key go under Other. The key is saved on your computer, in `live.json` next to your boards, so you paste it once. Anyone who has it can stream to your channel.
+
+Viewers see what a recording would show, at up to 1080p and 30 frames a second, with your camera, voice and the sound of your videos. Plan on about 8 Mbps of upload. A copy is saved with your recordings. A live stream can't be paused or retaken. If the connection drops, the app says so and keeps what was recorded up to then.
+
+Some sites also want you to press a start button on their own page before viewers see anything.
+
+On Linux this needs `gstreamer1.0-plugins-bad`, `gstreamer1.0-libav` and `glib-networking`, which the `.deb` and `.rpm` suggest.
+
 ## Shortcuts
 
 | Key | What it does |
@@ -223,6 +239,7 @@ The version number for every package comes from `VERSION` in `src/wire.blood`.
 - `src/look.blood` has every color of the interface; the native panels repeat them
 - `src/lesson.blood` and `src/timeline.blood` hold the rules for plans, layout, chapters and captions
 - `src/ask.blood` builds what the Ask window sends to Claude Code and reads what comes back, with tests in `ask_tests.blood`
+- `src/live.blood` knows the streaming sites and makes the opener and closing cards, with tests in `live_tests.blood`; `native/live.m` streams on a Mac through `native/shared/rtmp.c`, and `native/linux/record.c` streams on Linux
 - `src/tools.blood` lists the agent tools, `src/wire.blood` is the MCP server and command line, `src/agent.blood` carries out the calls
 
 Run the tests with `blood test`.

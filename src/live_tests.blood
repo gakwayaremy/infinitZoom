@@ -1,0 +1,50 @@
+namespace infinitzoom.live_tests
+
+test "a stream key is added to the chosen site's server" {
+    assert infinitzoom.live.address("youtube", "", " abcd-1234 ") == "rtmps://a.rtmps.youtube.com:443/live2/abcd-1234"
+    assert infinitzoom.live.address("other", "rtmp://example.com/live/", "k1") == "rtmp://example.com/live/k1"
+}
+
+test "a whole address pasted as the key is used as it is" {
+    assert infinitzoom.live.address("twitch", "", "rtmps://x.example/app/k2") == "rtmps://x.example/app/k2"
+}
+
+test "nothing is published without a usable server and key" {
+    assert infinitzoom.live.address("youtube", "", "  ").is_empty()
+    assert infinitzoom.live.address("youtube", "", "two words").is_empty()
+    assert infinitzoom.live.address("other", "", "k").is_empty()
+    assert infinitzoom.live.address("other", "https://example.com", "k").is_empty()
+}
+
+test "each site keeps its own key" {
+    let s = infinitzoom.live.Setup {}
+    s.keep("twitch", "t")
+    s.keep("youtube", "y")
+    assert s.key_for("twitch") == "t" && s.key_for("youtube") == "y" && s.key_for("kick").is_empty()
+}
+
+test "title cards escape what the person typed" {
+    let page = infinitzoom.live.opener_page("A <b> & C", "")
+    assert page.contains("A &lt;b&gt; &amp; C") && !page.contains("<p>")
+    assert infinitzoom.live.opener_page("N", "Learn it").contains("<p>Learn it</p>")
+    assert infinitzoom.live.closing_page("N").contains("Thanks for watching")
+}
+
+test "arrows skip the opener and closing while they are on" {
+    let b = infinitzoom.board.Board {}
+    let area = infinitzoom.camera.Area { x: 0.0, y: 0.0, w: 100.0, h: 100.0 }
+    let first = b.add(.Html, area, "Opening", "")
+    let a1 = b.add(.Note, area, "", "one")
+    let a2 = b.add(.Note, area, "", "two")
+    let last = b.add(.Html, area, "Closing", "")
+    b.opener = first
+    b.closing = last
+    assert b.step_from(.None, true) == .Some(first)
+    b.opener_on = true
+    b.closing_on = true
+    assert b.step_from(.None, true) == .Some(a1)
+    assert b.step_from(.Some(first), true) == .Some(a1)
+    assert b.step_from(.Some(a2), true) == .Some(a2)
+    assert b.step_from(.Some(last), false) == .Some(a2)
+    assert b.step_from(.Some(a1), false) == .Some(a1)
+}

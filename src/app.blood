@@ -108,6 +108,14 @@ pub enum Msg {
     ToggleWholeScreen
     StartRecording
     StopRecording
+    ToggleOpener
+    ToggleClosing
+    ShowLive(bool)
+    PickSite(u64)
+    KeyChanged(ui.FieldChange)
+    ServerChanged(ui.FieldChange)
+    ForgetKey
+    GoLive
     ShowRecording
     PunchIn
     ClipStart
@@ -153,6 +161,10 @@ pub struct Recording {
     pub transcript: str = ""
     pub note: str = ""
 }
+
+// The app is holding on the opener or the closing before it moves on by itself.
+@derive(Copy)
+priv struct Cue { closing: bool, card: u64, started_ns: u64 }
 
 @derive(Copy)
 pub struct Picture {
@@ -223,6 +235,14 @@ pub struct App {
     pub look_open: bool = false
     priv look_save_at: Option<u64> = .None
     pub tape: Tape = .Idle
+    pub streaming: bool = false
+    pub live_open: bool = false
+    pub live: infinitzoom.live.Setup = infinitzoom.live.Setup {}
+    pub key_field: ui.TextField = ui.TextField {}
+    pub server_field: ui.TextField = ui.TextField {}
+    priv cue: Option<Cue> = .None
+    priv open_with: bool = false
+    priv then_to: Option<u64> = .None
     pub script_open: bool = false
     pub guide_open: bool = true
     priv guide_shown: str = ""
@@ -449,6 +469,7 @@ pub fn App.start(mut a: App) needs { std.sys.Fs, infinitzoom.stage.Stage } {
     std.sys.Fs.make_dir_all(a.root) ?? ()
     a.agents_allowed = (std.sys.Fs.read_text(a.agents_off_path()) catch { _ => "" }).is_empty()
     a.load_look()
+    a.load_live()
     a.boards = infinitzoom.library.entries(a.root)
     let last = std.sys.Fs.read_text(std.path.join(a.root, "last-opened")) catch { _ => "" }
     let known = false
@@ -811,10 +832,126 @@ pub fn App.save_look(mut a: App) needs { std.sys.Fs } {
     std.sys.write_text(a.look_path(), std.json.encode(a.look)) ?? ()
 }
 
+priv const CARD_HOLD_NS: u64 = 4_000_000_000
+priv const CLIP_WAIT_NS: u64 = 10_000_000_000
+
+priv fn App.live_path(a: App) -> str { std.path.join(a.root, "live.json") }
+
+priv fn App.load_live(mut a: App) needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(a.live_path()) catch { _ => "" }
+    a.live = std.json.decode<infinitzoom.live.Setup>(text) ?? infinitzoom.live.Setup {}
+}
+
+priv fn App.show_live(mut a: App, on: bool) {
+    a.live_open = on
+    a.key_field.set("")
+    a.server_field.set(a.live.server)
+    a.changed = true
+}
+
+priv fn App.go_on_air(mut a: App) needs { std.sys.Fs, infinitzoom.stage.Stage } {
+    if !(a.tape is .Idle) { return }
+    let typed = a.key_field.value.trim().clone()
+    let key = if typed.is_empty() { a.live.key_for(a.live.site) } else { typed }
+    let server = a.server_field.value.trim().clone()
+    let url = infinitzoom.live.address(a.live.site, server, key)
+    if url.is_empty() {
+        a.say(if key.is_empty() { "Paste your stream key first." } else { "Check the server address and stream key. Neither can have spaces, and a server starts with rtmp:// or rtmps://." })
+        return
+    }
+    a.live.server = move server
+    a.live.keep(a.live.site, key)
+    std.sys.write_text(a.live_path(), std.json.encode(a.live)) ?? ()
+    a.key_field.set("")
+    a.start_take(url)
+}
+
+// Switches the opener or closing, making its card the first time.
+priv fn App.toggle_bookend(mut a: App, closing: bool) needs { infinitzoom.stage.Stage } {
+    a.checkpoint()
+    let on = a.board.bookend(closing) is .None
+    let have = if closing { a.board.closing } else { a.board.opener }
+    if on && a.board.index_of(have) is .None { a.add_bookend(closing) }
+    if closing { a.board.closing_on = on } else { a.board.opener_on = on }
+    a.touch()
+}
+
+priv fn App.add_bookend(mut a: App, closing: bool) needs { infinitzoom.stage.Stage } {
+    let room = infinitzoom.content.room(.Html)
+    let all = a.board.extent() ?? infinitzoom.camera.Area { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    let x = if closing { all.x + all.w + infinitzoom.board.GAP } else { all.x - room.0 - infinitzoom.board.GAP }
+    let title = if closing { "Closing" } else { "Opening" }
+    let body = if closing { infinitzoom.live.closing_page(a.board.name) } else { infinitzoom.live.opener_page(a.board.name, a.board.goal) }
+    let id = a.board.add(.Html, infinitzoom.camera.Area { x, y: all.y, w: room.0, h: room.1 }, title, body)
+    if closing { a.board.closing = id; return }
+    a.board.opener = id
+    // The opener reads first in the list, like it plays.
+    let at = a.board.items.len() - 1
+    let card = a.board.items[at].clone()
+    let _ = a.board.items.try_remove(at)
+    a.board.items.insert(0, move card) ?? ()
+}
+
+// Arrive again, so a card's animation or video starts from the beginning.
+priv fn App.replay(mut a: App, id: u64) needs { infinitzoom.stage.Stage } {
+    if a.playing is .Some(p) {
+        if p.item == id {
+            infinitzoom.stage.Stage.video_close(id)
+            a.playing = .None
+        }
+    }
+    a.focus = .None
+    a.fly_to(id)
+}
+
+// Stop, however it was asked for. The closing plays first; asking again ends at once.
+pub fn App.finish_take(mut a: App) needs { infinitzoom.stage.Stage } {
+    let closing = if a.cue is .Some(c) { c.closing } else { false }
+    if a.tape is .Rolling && !closing {
+        if a.board.bookend(true) is .Some(id) {
+            a.cue = .Some(Cue { closing: true, card: id, started_ns: a.now_ns })
+            a.replay(id)
+            return
+        }
+    }
+    a.cue = .None
+    infinitzoom.stage.Stage.record_stop()
+}
+
+priv fn App.follow_cue(mut a: App) needs { infinitzoom.stage.Stage } {
+    let .Some(c) = a.cue else { return }
+    if !(a.tape is .Rolling) || a.departure is .Some(_) { return }
+    // Going somewhere else takes over from the app.
+    if a.focus != .Some(c.card) { a.cue = .None; return }
+    let .Some(item) = a.board.item(c.card) else { a.cue = .None; return }
+    let held = a.now_ns - std.num.min<u64>(c.started_ns, a.now_ns)
+    let over = if item.kind is .Video {
+        let ended = if a.playing is .Some(p) { p.item == c.card && p.length > 0.0 && p.at >= p.length - 0.25 } else { false }
+        let stuck = if a.playing is .Some(p) { p.length <= 0.0 } else { true }
+        ended || stuck && held > CLIP_WAIT_NS
+    } else {
+        held > if item.seconds > 0.0 { (item.seconds * 1_000_000_000.0).to_u64() } else { CARD_HOLD_NS }
+    }
+    if !over { return }
+    a.cue = .None
+    if c.closing { infinitzoom.stage.Stage.record_stop(); return }
+    let next = if a.then_to is .Some(id) { a.then_to } else { a.board.step_from(.None, true) }
+    if next is .Some(id) { a.fly_to(id) }
+}
+
 pub fn App.start_recording(mut a: App) needs { infinitzoom.stage.Stage } {
+    a.start_take("")
+}
+
+priv fn App.start_take(mut a: App, stream: str) needs { infinitzoom.stage.Stage } {
     if !(a.tape is .Idle) { return }
     a.panel = .Closed
     a.tape = .Starting
+    a.streaming = !stream.is_empty()
+    a.live_open = false
+    a.cue = .None
+    a.open_with = a.board.bookend(false) is .Some(_)
+    let was = if a.focus is .Some(_) { a.focus } else { a.selected }
     a.marks = []
     a.tape_seconds = 0.0
     a.resume_video = false
@@ -830,8 +967,22 @@ pub fn App.start_recording(mut a: App) needs { infinitzoom.stage.Stage } {
     }
     if !a.whole_screen { a.set_presenting(true) }
     if replay is .Some(id) { a.fly_to(id) }
+    // Wait on the opener through the count, then go back to where the person was.
+    if a.board.bookend(false) is .Some(id) {
+        let on_an_end = a.board.bookend(false) == was || a.board.bookend(true) == was
+        a.then_to = if on_an_end { Option<u64>.None } else { was }
+        if a.board.item(id) is .Some(item) {
+            a.departure = .None
+            a.journey = .None
+            a.focus = .Some(id)
+            a.selected = .Some(id)
+            a.camera = infinitzoom.camera.framing(item.area, a.viewport())
+            a.wake_page(id)
+            a.camera_moved()
+        }
+    }
     let path = infinitzoom.stage.recording_path(a.board.name)
-    infinitzoom.stage.Stage.record_start(std.bytes.of_str(path), if a.whole_screen { 1 } else { 0 }, if a.microphone { 1 } else { 0 })
+    infinitzoom.stage.Stage.record_start(std.bytes.of_str(path), std.bytes.of_str(stream), if a.whole_screen { 1 } else { 0 }, if a.microphone { 1 } else { 0 })
 }
 
 priv fn App.hold_video(mut a: App) needs { infinitzoom.stage.Stage } {
@@ -843,6 +994,8 @@ priv fn App.hold_video(mut a: App) needs { infinitzoom.stage.Stage } {
 }
 
 pub fn App.pause_recording(mut a: App) needs { infinitzoom.stage.Stage } {
+    // A broadcast can't be paused or taken back.
+    if a.streaming { return }
     match a.tape {
         .Rolling => infinitzoom.stage.Stage.record_pause()
         .Paused => infinitzoom.stage.Stage.record_resume()
@@ -851,6 +1004,7 @@ pub fn App.pause_recording(mut a: App) needs { infinitzoom.stage.Stage } {
 }
 
 pub fn App.retake(mut a: App) needs { infinitzoom.stage.Stage } {
+    if a.streaming { return }
     if !(a.tape is .Rolling | .Paused) { return }
     let at = infinitzoom.timeline.arrival(a.marks)
     infinitzoom.timeline.cut(mut a.marks, at)
@@ -876,6 +1030,13 @@ priv fn App.rewind_video(mut a: App, id: u64) needs { infinitzoom.stage.Stage } 
 priv fn App.reel_rolls(mut a: App) needs { infinitzoom.stage.Stage } {
     a.tape = .Rolling
     a.changed = true
+    if a.open_with {
+        a.open_with = false
+        if a.board.bookend(false) is .Some(id) {
+            a.cue = .Some(Cue { closing: false, card: id, started_ns: a.now_ns })
+            a.replay(id)
+        }
+    }
     a.mark_time()
     if !a.resume_video { return }
     a.resume_video = false
@@ -895,8 +1056,9 @@ priv fn App.reel_saved(mut a: App, path: str) needs { std.sys.Fs, infinitzoom.st
         infinitzoom.stage.Stage.captions(std.bytes.of_str(path), a.spoken_token)
     }
     a.recorded = .Some(move made)
+    let done = if a.streaming { "The stream ended. A copy is in" } else { "Saved" }
     a.recording_over()
-    a.say("Saved ${infinitzoom.link.file_name(path)}. Click to show it in ${infinitzoom.host.worded("Finder")}.")
+    a.say("$done ${infinitzoom.link.file_name(path)}. Click to show it in ${infinitzoom.host.worded("Finder")}.")
     a.last_recording = .Some(path.clone())
     a.notice_until = a.now_ns + NOTICE_NS * 3
 }
@@ -922,6 +1084,9 @@ pub fn App.tell(mut a: App, text: str) { if !a.presenting && a.tape is .Idle { a
 
 priv fn App.recording_over(mut a: App) needs { infinitzoom.stage.Stage } {
     a.tape = .Idle
+    a.streaming = false
+    a.cue = .None
+    a.open_with = false
     a.pick(.Off)
     if !a.keep_presenting { a.set_presenting(false) }
     a.changed = true
@@ -1186,6 +1351,7 @@ pub fn App.tick(mut a: App, now_ns: u64) needs { std.sys.Fs, infinitzoom.stage.S
     }
     if a.render_at is .Some(due) { if now_ns >= due.1 { a.render_at = .None; a.render_card(due.0); a.sync_source() } }
     a.open_unseen()
+    a.follow_cue()
     if a.question is .Some(q) { if now_ns > q.until_ns { a.answer_agent(false) } }
     a.take_looks()
     if a.save_at is .Some(due) { if now_ns >= due { a.save_now() } }
@@ -1485,7 +1651,7 @@ priv fn App.guided(mut a: App, order: infinitzoom.guide.Order) needs { std.sys.F
             a.set_presenting(false)
         } else {
             a.keep_presenting = false
-            infinitzoom.stage.Stage.record_stop()
+            a.finish_take()
         }
         .Record => a.update(.ToggleRecordPanel)
     }
@@ -1636,12 +1802,13 @@ pub fn App.hear(mut a: App, mut sh: ui.Window, move event: infinitzoom.stage.Eve
         .RecordingStarted => a.reel_rolls()
         .RecordingPaused => { a.tape = .Paused; a.hold_video(); a.changed = true }
         .RetakeAsked => a.retake()
+        .StopAsked => a.finish_take()
         .RecordingSaved { path } => a.reel_saved(path)
         .Asked { token, line } => infinitzoom.agent.hear(mut a, token, line)
         .Snapshot { token, picture } => infinitzoom.agent.picture_taken(a, token, picture)
         .Words { token, text } => a.captions_ready(token, text)
         .NoWords { token, why } => a.captions_failed(token, why)
-        .RecordingFailed { why } => { a.recording_over(); a.say("Recording stopped. $why"); a.notice_until = a.now_ns + NOTICE_NS * 3 }
+        .RecordingFailed { why } => { let streaming = a.streaming; a.recording_over(); a.say(if streaming { "The stream stopped. $why" } else { "Recording stopped. $why" }); a.notice_until = a.now_ns + NOTICE_NS * 3 }
         .RecordingCancelled => a.recording_over()
         .CameraRefused { why } => { a.show_face(.Off); a.say(why) }
         .CameraNext => a.update(.NextFace)
@@ -2049,16 +2216,34 @@ pub fn App.update(mut a: App, move msg: Msg) needs { std.sys.Fs, infinitzoom.sta
             if a.script_open { a.sync_script() } else { infinitzoom.stage.Stage.script_hide() }
         }
         .ToggleRecordPanel => if !(a.tape is .Idle) {
-            infinitzoom.stage.Stage.record_stop()
+            a.finish_take()
         } else if a.presenting {
             a.start_recording()
         } else {
+            a.live_open = false
             a.panel = if a.panel is .Record { Panel.Closed } else { Panel.Record }
         }
         .ToggleMicrophone => a.microphone = !a.microphone
         .ToggleWholeScreen => a.whole_screen = !a.whole_screen
         .StartRecording => a.start_recording()
-        .StopRecording => infinitzoom.stage.Stage.record_stop()
+        .StopRecording => a.finish_take()
+        .ToggleOpener => a.toggle_bookend(false)
+        .ToggleClosing => a.toggle_bookend(true)
+        .ShowLive(on) => a.show_live(on)
+        .PickSite(index) => {
+            let all = infinitzoom.live.sites()
+            if index < all.len() { a.live.site = all[index].id.clone() }
+            a.key_field.set("")
+            a.changed = true
+        }
+        .KeyChanged(change) => { let _ = a.key_field.apply_change(change); a.changed = true }
+        .ServerChanged(change) => { let _ = a.server_field.apply_change(change); a.changed = true }
+        .ForgetKey => {
+            a.live.keep(a.live.site, "")
+            std.sys.write_text(a.live_path(), std.json.encode(a.live)) ?? ()
+            a.changed = true
+        }
+        .GoLive => a.go_on_air()
         .PunchIn => a.punch_in()
         .ClipStart => if a.playing is .Some(p) { a.set_clip(.Some(p.at), .None) }
         .ClipEnd => if a.playing is .Some(p) { a.set_clip(.None, .Some(p.at)) }

@@ -34,7 +34,20 @@ pub struct Board {
     pub goal: str = ""
     pub next_id: u64 = 1
     pub items: Vec<Item> = []
+    pub opener: u64 = 0
+    pub closing: u64 = 0
+    pub opener_on: bool = false
+    pub closing_on: bool = false
 }
+
+// The card a recording starts or ends on, when that's switched on and the card is still there.
+pub fn Board.bookend(b: Board, closing: bool) -> Option<u64> {
+    let on = if closing { b.closing_on } else { b.opener_on }
+    let id = if closing { b.closing } else { b.opener }
+    if on && b.index_of(id) is .Some(_) { .Some(id) } else { .None }
+}
+
+priv fn Board.is_bookend(b: Board, id: u64) -> bool { b.bookend(false) == .Some(id) || b.bookend(true) == .Some(id) }
 
 pub fn Kind.label(k: Kind) -> str {
     match k {
@@ -177,14 +190,20 @@ pub fn Board.move_in_order(mut b: Board, id: u64, down: bool) -> bool {
 }
 
 pub fn Board.step_from(b: Board, id: Option<u64>, forward: bool) -> Option<u64> {
-    if b.items.is_empty() { return .None }
-    let last = b.items.len() - 1
+    let order: Vec<u64> = []
+    for item in b.items { if !b.is_bookend(item.id) { order.push(item.id) } }
+    if order.is_empty() { return .None }
+    let last = order.len() - 1
     let at = if id is .Some(known) { b.index_of(known) } else { Option<u64>.None }
-    let next = match at {
-        .None => if forward { 0 } else { last }
-        .Some(i) => if forward { std.num.min<u64>(i + 1, last) } else if i == 0 { 0 } else { i - 1 }
-    }
-    .Some(b.items[next].id)
+    let .Some(i) = at else { return .Some(order[if forward { 0 } else { last }]) }
+    // How many cards in the running order come before this one.
+    let before: u64 = 0
+    for j in 0..i { if !b.is_bookend(b.items[j].id) { before += 1 } }
+    let inside = !b.is_bookend(b.items[i].id)
+    let next = if forward {
+        std.num.min<u64>(if inside { before + 1 } else { before }, last)
+    } else if before == 0 { 0 } else { before - 1 }
+    .Some(order[next])
 }
 
 pub fn Board.extent(b: Board) -> Option<infinitzoom.camera.Area> {

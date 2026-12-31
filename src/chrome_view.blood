@@ -25,7 +25,7 @@ priv fn tool(mut v: ui.View<infinitzoom.app.Msg>, key: str, icon: str, label: st
     let shape = v.style(pill(primary))
     let words = v.style(infinitzoom.look.words(13.5, infinitzoom.look.FACE_STRONG, ink))
     v.row(key, ui.Box { w: .Hug, h: fixed(38.0), align: .Center, gap: 6.0, style: shape }) { mut v =>
-        symbol(mut v, "icon", icon, 14.0, ink)
+        if !icon.is_empty() { symbol(mut v, "icon", icon, 14.0, ink) }
         v.text("label", label, words)
     }
     v.on_click(move msg)
@@ -279,13 +279,53 @@ priv fn draw_record(a: infinitzoom.app.App, mut v: ui.View<infinitzoom.app.Msg>)
     let head = v.style(ui.Style { pad: ui.Insets.xy(8.0, 2.0), ..infinitzoom.look.words(20.0, infinitzoom.look.FACE_HEAD, infinitzoom.look.INK) })
     v.col("record-place", ui.Box { w: fixed(open_width(a)), h: fixed(a.window_h.to_f32() - 64.0), justify: .End, align: .Center, style: place }) { mut v =>
         v.col("record-box", ui.Box { w: fixed(360.0), h: .Hug, gap: 4.0, style: box }) { mut v =>
-            v.text("title", "Record this lesson", head)
-            choice(mut v, "camera", "Camera", "Drag it. Right-click for shapes and looks.", !(a.face is .Off), .ToggleFace)
-            choice(mut v, "mic", "Microphone", "Record your voice with the video.", a.microphone, .ToggleMicrophone)
-            if a.microphone && infinitzoom.host.hears_speech(infinitzoom.host.os()) { choice(mut v, "captions", "Captions", "Write a caption file from your voice, on this Mac.", a.captions_on, .ToggleCaptions) }
-            choice(mut v, "whole", "Include other apps", "Record the whole screen, not only this board.", a.whole_screen, .ToggleWholeScreen)
-            tool(mut v, "start", "record.circle", "Start recording", true, .StartRecording)
+            if a.live_open {
+                draw_live(a, mut v, head)
+            } else {
+                v.text("title", "Record this lesson", head)
+                choice(mut v, "camera", "Camera", "Drag it. Right-click for shapes and looks.", !(a.face is .Off), .ToggleFace)
+                choice(mut v, "mic", "Microphone", "Record your voice with the video.", a.microphone, .ToggleMicrophone)
+                if a.microphone && infinitzoom.host.hears_speech(infinitzoom.host.os()) { choice(mut v, "captions", "Captions", "Write a caption file from your voice, on this Mac.", a.captions_on, .ToggleCaptions) }
+                choice(mut v, "whole", "Include other apps", "Record the whole screen, not only this board.", a.whole_screen, .ToggleWholeScreen)
+                choice(mut v, "opener", "Opener", "Start on a title card. Edit it like any card.", a.board.bookend(false) is .Some(_), .ToggleOpener)
+                choice(mut v, "closing", "Closing", "Stop plays an end card first. Stop again to skip.", a.board.bookend(true) is .Some(_), .ToggleClosing)
+                v.row("starts", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                    tool(mut v, "start", "record.circle", "Start recording", true, .StartRecording)
+                    if infinitzoom.host.goes_live(infinitzoom.host.os()) { tool(mut v, "live", "globe", "Go live\u{2026}", false, .ShowLive(true)) }
+                }
+            }
         }
+    }
+}
+
+priv fn draw_live(a: infinitzoom.app.App, mut v: ui.View<infinitzoom.app.Msg>, head: ui.StyleId) {
+    let small = v.style(ui.Style { pad: ui.Insets.xy(8.0, 2.0), ..infinitzoom.look.words(12.5, infinitzoom.look.FACE_BODY, infinitzoom.look.MUTED) })
+    let field = v.style(ui.Style { pad: ui.Insets.xy(12.0, 8.0), radius: 8.0, bg: .Some(infinitzoom.look.color(infinitzoom.look.STAGE)), ..infinitzoom.look.words(14.0, infinitzoom.look.FACE_BODY, infinitzoom.look.INK) })
+    let sites = infinitzoom.live.sites()
+    let site = infinitzoom.live.site(a.live.site)
+    v.text("title", "Go live", head)
+    for row in 0..2 {
+        v.row("sites-$row", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+            for i in (row * 3)..std.num.min<u64>(row * 3 + 3, sites.len()) {
+                tool(mut v, sites[i].id, "", sites[i].label, sites[i].id == site.id, .PickSite(i))
+            }
+        }
+    }
+    v.text_box("hint", site.hint, fixed(336.0), .Hug, small)
+    if site.server.is_empty() {
+        v.text_field("server", "Server URL, rtmp:// or rtmps://", a.server_field, ui.FieldSpec { w: fixed(336.0), h: fixed(36.0), style: field }) { move change => .ServerChanged(move change) }
+    }
+    if a.live.key_for(site.id).is_empty() {
+        v.text_field("key", "Paste your stream key", a.key_field, ui.FieldSpec { w: fixed(336.0), h: fixed(36.0), style: field }) { move change => .KeyChanged(move change) }
+    } else {
+        v.row("saved", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+            v.text("note", "Your stream key is saved.", small)
+            tool(mut v, "change", "", "Change key", false, .ForgetKey)
+        }
+    }
+    v.row("acts", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+        tool(mut v, "go", "record.circle", "Go live", true, .GoLive)
+        tool(mut v, "back", "", "Back", false, .ShowLive(false))
     }
 }
 

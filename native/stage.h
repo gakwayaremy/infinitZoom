@@ -12,6 +12,7 @@ enum {
     IZ_SNAPSHOT = 21,
     IZ_WORDS = 22,
     IZ_RETAKE = 23,
+    IZ_STOP_ASKED = 31,
     IZ_CHOSEN = 24,
     IZ_CAMERA_MENU = 25,
     IZ_SOURCE = 26,

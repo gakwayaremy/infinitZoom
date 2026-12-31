@@ -1,0 +1,81 @@
+namespace infinitzoom.live
+
+pub struct Site { pub id: str, pub label: str, pub server: str, pub hint: str }
+
+pub fn sites() -> Vec<Site> {
+    [
+        Site { id: "youtube", label: "YouTube", server: "rtmps://a.rtmps.youtube.com:443/live2", hint: "YouTube Studio, Create, Go live, Stream key" }
+        Site { id: "twitch", label: "Twitch", server: "rtmps://ingest.global-contribute.live-video.net:443/app", hint: "Creator Dashboard, Settings, Stream" }
+        Site { id: "facebook", label: "Facebook", server: "rtmps://live-api-s.facebook.com:443/rtmp", hint: "Live Producer, Streaming software, Stream key" }
+        Site { id: "kick", label: "Kick", server: "rtmps://fa723fc1b171.global-contribute.live-video.net:443/app", hint: "Creator Dashboard, Settings, Stream key" }
+        Site { id: "other", label: "Other", server: "", hint: "LinkedIn, X, TikTok and others show a server URL and a key" }
+    ]
+}
+
+pub fn site(id: str) -> Site {
+    let all = sites()
+    let at: u64 = 0
+    for i in 0..all.len() { if all[i].id == id { at = i } }
+    Site { id: all[at].id.clone(), label: all[at].label.clone(), server: all[at].server.clone(), hint: all[at].hint.clone() }
+}
+
+// What the person has typed before, kept in live.json so a key is pasted once.
+@derive(Eq, Show, std.Json)
+pub struct Setup {
+    pub site: str = "youtube"
+    pub server: str = ""
+    pub youtube: str = ""
+    pub twitch: str = ""
+    pub facebook: str = ""
+    pub kick: str = ""
+    pub other: str = ""
+}
+
+pub fn Setup.key_for(s: Setup, id: str) -> str {
+    match id {
+        "youtube" => s.youtube.clone()
+        "twitch" => s.twitch.clone()
+        "facebook" => s.facebook.clone()
+        "kick" => s.kick.clone()
+        _ => s.other.clone()
+    }
+}
+
+pub fn Setup.keep(mut s: Setup, id: str, key: str) {
+    match id {
+        "youtube" => s.youtube = key.clone()
+        "twitch" => s.twitch = key.clone()
+        "facebook" => s.facebook = key.clone()
+        "kick" => s.kick = key.clone()
+        _ => s.other = key.clone()
+    }
+}
+
+pub fn is_address(text: str) -> bool { text.starts_with("rtmp://") || text.starts_with("rtmps://") }
+
+// The full address to publish to, or an empty string when something is missing.
+// A whole rtmp:// address pasted as the key wins over the site's own server.
+pub fn address(site_id: str, server: str, key: str) -> str {
+    let key = key.trim()
+    if key.is_empty() || key.contains(" ") { return "" }
+    if is_address(key) { return key.clone() }
+    let own = site(site_id).server
+    let server = if own.is_empty() { server.trim() } else { own }
+    if !is_address(server) || server.contains(" ") { return "" }
+    let server = if server.ends_with("/") { server[0..server.len() - 1].clone() } else { server.clone() }
+    "$server/$key"
+}
+
+priv const CARD: str = "<style>\n  body { height: 100vh; display: grid; place-items: center; margin: 0; text-align: center;\n         color: #F4F4F4; background: #161616; }\n  main { padding: 0 90px; }\n  h1 { font: 600 88px \"Playfair Display\", serif; margin: 0; animation: rise .9s both; }\n  p { font-size: 30px; color: #B4B4B4; margin: 22px 0 0; animation: rise .9s .25s both; }\n  @keyframes rise { from { opacity: 0; transform: translateY(40px); } }\n</style>\n"
+
+pub fn opener_page(name: str, goal: str) -> str {
+    let head = infinitzoom.content.escaped(name)
+    let goal = goal.trim()
+    let under = if goal.is_empty() { "" } else { "\n  <p>${infinitzoom.content.escaped(goal)}</p>" }
+    "$CARD<main>\n  <h1>$head</h1>$under\n</main>\n"
+}
+
+pub fn closing_page(name: str) -> str {
+    let under = infinitzoom.content.escaped(name)
+    "$CARD<main>\n  <h1>Thanks for watching</h1>\n  <p>$under</p>\n</main>\n"
+}

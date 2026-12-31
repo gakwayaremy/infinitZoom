@@ -6,6 +6,7 @@
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 static const int FRAMES = 30;
@@ -14,7 +15,8 @@ static struct {
     GstElement *line;
     guint timer;
     bool whole, mic, announced;
-    char *file;
+    char *file, *url, *piece;
+    guint give_up;
     int screen_fd;
     uint32_t screen_node;
     atomic_bool open;
@@ -27,7 +29,12 @@ bool iz_has_element(const char *name) {
     return factory != NULL;
 }
 
+static bool live(void) { return g.url && g.url[0]; }
+
 static const char *video_encoder(void) {
+    // A broadcast needs a steady bit rate and a key frame every two seconds.
+    if (live() && iz_has_element("x264enc")) return "x264enc tune=zerolatency speed-preset=veryfast pass=cbr bitrate=6000 key-int-max=60 bframes=0 ! video/x-h264,profile=high";
+    if (live() && iz_has_element("openh264enc")) return "openh264enc rate-control=bitrate bitrate=6000000 gop-size=60";
     if (iz_has_element("x264enc")) return "x264enc tune=zerolatency speed-preset=veryfast pass=qual quantizer=20 key-int-max=60 bframes=0 ! video/x-h264,profile=high";
     if (iz_has_element("openh264enc")) return "openh264enc bitrate=12000000 gop-size=60";
     return NULL;
@@ -80,6 +87,8 @@ static GstPadProbeReturn paint_frame(GstPad *pad, GstPadProbeInfo *probe, gpoint
 }
 
 static void end_line(void) {
+    if (g.give_up) g_source_remove(g.give_up);
+    g.give_up = 0;
     if (!g.line) return;
     gst_element_set_state(g.line, GST_STATE_NULL);
     gst_object_unref(g.line);
@@ -89,6 +98,26 @@ static void end_line(void) {
 static double line_length(void) {
     if (!GST_CLOCK_TIME_IS_VALID(g.first)) return 0;
     return (double)(g.last - g.first) / GST_SECOND + 1.0 / FRAMES;
+}
+
+// The connection to the site broke. What was recorded up to now is kept under the take's own name.
+static void stream_broke(const char *why) {
+    end_line();
+    struct stat found;
+    bool kept = g.piece && !stat(g.piece, &found) && found.st_size > 0 && rename(g.piece, g.file) == 0;
+    if (!kept && g.piece) unlink(g.piece);
+    char *words = iz_format("%s%s", why, kept ? " A copy of what you recorded is in your recordings folder." : "");
+    iz_reel_fail(words);
+    free(words);
+}
+
+static gboolean stop_waiting(gpointer data) {
+    (void)data;
+    g.give_up = 0;
+    double length = line_length();
+    end_line();
+    iz_reel_piece_closed(length);
+    return G_SOURCE_REMOVE;
 }
 
 static gboolean hear_line(GstBus *bus, GstMessage *message, gpointer data) {
@@ -104,7 +133,10 @@ static gboolean hear_line(GstBus *bus, GstMessage *message, gpointer data) {
     gst_message_parse_error(message, &error, NULL);
     char *why = iz_format("Recording stopped: %s", error ? error->message : "unknown problem");
     g_clear_error(&error);
-    iz_reel_fail(why);
+    // The site's own words can repeat the stream key, so they are never shown.
+    bool wire = live() && GST_MESSAGE_SRC(message) && !g_strcmp0(GST_OBJECT_NAME(GST_MESSAGE_SRC(message)), "wire");
+    if (live()) stream_broke(wire ? "The site refused the stream or the connection dropped. Check the stream key and your network." : why);
+    else iz_reel_fail(why);
     free(why);
     return G_SOURCE_REMOVE;
 }
@@ -120,10 +152,18 @@ static char *sound_part(void) {
     static const char *const hear = "pulsesrc device=@DEFAULT_MONITOR@", *const speak = "pulsesrc";
     const char *encoder = sound_encoder();
     bool sounds = encoder && can_hear(hear), voice = g.mic && encoder;
-    if (!sounds && !voice) return strdup("");
+    // Sites expect sound, so a broadcast always carries a silent track under the rest.
+    bool hush = encoder && live();
+    if (!sounds && !voice && !hush) return strdup("");
     char *first = sounds ? iz_format("%s ! queue max-size-time=3000000000 ! audioconvert ! audioresample ! mix. ", hear) : strdup("");
     char *second = voice ? iz_format("%s ! queue max-size-time=3000000000 ! audioconvert ! audioresample ! mix. ", speak) : strdup("");
-    char *all = iz_format("audiomixer name=mix ! audio/x-raw,rate=48000,channels=2 ! audioconvert ! %s ! aacparse ! queue max-size-time=3000000000 ! out. %s%s", encoder, first, second);
+    const char *third = hush ? "audiotestsrc is-live=true wave=silence ! audioconvert ! audioresample ! mix. " : "";
+    char *out = live() ? iz_format("tee name=sound sound. ! queue max-size-time=3000000000 ! out. "
+                                   "sound. ! queue leaky=downstream max-size-time=8000000000 max-size-buffers=0 max-size-bytes=0 ! wireflv. ")
+                       : iz_format("queue max-size-time=3000000000 ! out. ");
+    char *all = iz_format("audiomixer name=mix ! audio/x-raw,rate=48000,channels=2 ! audioconvert ! %s ! aacparse ! %s%s%s%s",
+                          encoder, out, first, second, third);
+    free(out);
     free(first);
     free(second);
     return all;
@@ -131,24 +171,32 @@ static char *sound_part(void) {
 
 static void record_size(int *w, int *h) {
     GdkRectangle r = g.whole ? iz_screen_area(false) : iz_board_area();
-    double shrink = MIN(1, 3840.0 / MAX(r.width, r.height));
+    double shrink = live() ? MIN(1, MIN(1920.0 / r.width, 1080.0 / r.height)) : MIN(1, 3840.0 / MAX(r.width, r.height));
     *w = MAX(2, (int)(r.width * shrink / 2) * 2);
     *h = MAX(2, (int)(r.height * shrink / 2) * 2);
+}
+
+static char *file_part(void) {
+    if (!live()) return strdup("h264parse ! queue max-size-time=3000000000 ! mp4mux name=out faststart=true ! filesink name=file");
+    return strdup("h264parse config-interval=-1 ! tee name=picture picture. ! queue max-size-time=3000000000 ! h264parse ! mp4mux name=out fragment-duration=1000 ! filesink name=file "
+                  "picture. ! queue leaky=downstream max-size-time=8000000000 max-size-buffers=0 max-size-bytes=0 ! h264parse ! video/x-h264,stream-format=avc,alignment=au ! wireflv. "
+                  "flvmux name=wireflv streamable=true ! rtmp2sink name=wire");
 }
 
 static void start_line(void) {
     int w, h;
     record_size(&w, &h);
-    char *source = picture_source(), *sound = sound_part();
+    char *source = picture_source(), *sound = sound_part(), *end = file_part();
     char *words = iz_format("%s ! video/x-raw,framerate=(fraction)[0/1,%d/1] ! videoconvert ! video/x-raw,format=BGRx ! identity name=paint ! "
                             "queue max-size-buffers=8 max-size-bytes=0 leaky=downstream ! videorate ! video/x-raw,framerate=%d/1 ! videoconvertscale n-threads=4 ! "
-                            "video/x-raw,format=I420,width=%d,height=%d,pixel-aspect-ratio=1/1 ! %s ! h264parse ! queue max-size-time=3000000000 ! mp4mux name=out faststart=true ! filesink name=file %s",
-                            source, FRAMES, FRAMES, w, h, video_encoder(), sound);
+                            "video/x-raw,format=I420,width=%d,height=%d,pixel-aspect-ratio=1/1 ! %s ! %s %s",
+                            source, FRAMES, FRAMES, w, h, video_encoder(), end, sound);
     GError *error = NULL;
     g.line = gst_parse_launch(words, &error);
     free(words);
     free(source);
     free(sound);
+    free(end);
     if (!g.line || error) {
         char *why = iz_format("The recorder couldn't start: %s", error ? error->message : "GStreamer is missing parts");
         g_clear_error(&error);
@@ -157,7 +205,12 @@ static void start_line(void) {
         return;
     }
     GstElement *file = gst_bin_get_by_name(GST_BIN(g.line), "file"), *paint = gst_bin_get_by_name(GST_BIN(g.line), "paint");
-    g_object_set(file, "location", g.file, NULL);
+    g_object_set(file, "location", g.piece, NULL);
+    if (live()) {
+        GstElement *wire = gst_bin_get_by_name(GST_BIN(g.line), "wire");
+        g_object_set(wire, "location", g.url, NULL);
+        gst_object_unref(wire);
+    }
     GstPad *pad = gst_element_get_static_pad(paint, "src");
     g.first = g.last = GST_CLOCK_TIME_NONE;
     g.announced = false;
@@ -181,16 +234,20 @@ static void screen_ready(int fd, uint32_t node) {
 }
 
 static void roll(const char *file) {
-    free(g.file);
-    g.file = strdup(file);
-    if (!video_encoder() || !iz_has_element("mp4mux")) iz_reel_fail("Recording needs GStreamer's \"good\" and \"ugly\" plugins. Install them, then record again.");
+    free(g.piece);
+    g.piece = strdup(file);
+    if (live() && (!iz_has_element("rtmp2sink") || !iz_has_element("flvmux") || !sound_encoder())) iz_reel_fail("Going live needs GStreamer's \"bad\" and \"libav\" plugins. Install them, then try again.");
+    else if (!video_encoder() || !iz_has_element("mp4mux")) iz_reel_fail("Recording needs GStreamer's \"good\" and \"ugly\" plugins. Install them, then record again.");
     else if (g.mic && !can_hear("pulsesrc")) iz_reel_fail("The microphone couldn't be opened. Connect one, or record without sound.");
     else if (g.whole && iz_session_is_wayland() && g.screen_fd < 0) iz_portal_open(screen_ready, iz_reel_fail);
     else start_line();
 }
 
 static void hold_line(void) {
-    if (g.line) gst_element_send_event(g.line, gst_event_new_eos());
+    if (!g.line) return;
+    // A dead connection never finishes, so a broadcast is only given a few seconds to say goodbye.
+    if (live()) g.give_up = g_timeout_add_seconds(5, stop_waiting, NULL);
+    gst_element_send_event(g.line, gst_event_new_eos());
 }
 
 static gboolean tick(gpointer data) {
@@ -210,6 +267,7 @@ static void close_reel(void) {
     if (g.screen_fd >= 0) close(g.screen_fd);
     g.screen_fd = -1;
     if (g.whole) iz_overlay_whole_screen(false);
+    g_clear_pointer(&g.url, g_free);
     atomic_store(&g.open, false);
 }
 
@@ -359,12 +417,16 @@ static void start_now(IZAsk *with) {
     g.whole = with->flag & 1;
     g.mic = with->flag & 2;
     if (g.whole) iz_overlay_whole_screen(true);
-    iz_reel_begin(&PORT, with->one);
+    g_free(g.url);
+    g.url = g_strdup(with->two);
+    free(g.file);
+    g.file = strdup(with->one);
+    iz_reel_begin(&PORT, with->one, live());
 }
 
-void iz_record_start(const uint8_t *path, size_t len, uint64_t whole, uint64_t mic) {
+void iz_record_start(const uint8_t *path, size_t len, const uint8_t *stream, size_t stream_len, uint64_t whole, uint64_t mic) {
     atomic_store(&g.open, true);
-    iz_ask(start_now, (IZAsk){.one = iz_text(path, len), .flag = (whole ? 1u : 0u) | (mic ? 2u : 0u)});
+    iz_ask(start_now, (IZAsk){.one = iz_text(path, len), .two = iz_text(stream, stream_len), .flag = (whole ? 1u : 0u) | (mic ? 2u : 0u)});
 }
 
 static void stop_now(IZAsk *with) {
@@ -374,15 +436,17 @@ static void stop_now(IZAsk *with) {
 
 static void pause_now(IZAsk *with) {
     (void)with;
-    iz_reel_hold();
+    if (!live()) iz_reel_hold();
 }
 
 static void resume_now(IZAsk *with) {
     (void)with;
-    iz_reel_resume();
+    if (!live()) iz_reel_resume();
 }
 
-static void retake_now(IZAsk *with) { iz_reel_retake(with->x); }
+static void retake_now(IZAsk *with) {
+    if (!live()) iz_reel_retake(with->x);
+}
 
 void iz_record_stop(void) { iz_ask(stop_now, (IZAsk){0}); }
 void iz_record_pause(void) { iz_ask(pause_now, (IZAsk){0}); }

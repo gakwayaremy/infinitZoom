@@ -8,9 +8,9 @@ Package {
     ffi: Ffi {
         symbols: ["iz_*"]
         macos: Link {
-            c_sources: ["native/stage.m", "native/studio.m", "native/grade.m", "native/controls.m", "native/guide.m", "native/run.m", "native/join.m", "native/bridge.m", "native/captions.m", "native/shared/term.c", "native/shared/term_page.c"]
+            c_sources: ["native/stage.m", "native/studio.m", "native/grade.m", "native/controls.m", "native/guide.m", "native/run.m", "native/join.m", "native/bridge.m", "native/captions.m", "native/live.m", "native/shared/rtmp.c", "native/shared/term.c", "native/shared/term_page.c"]
             c_flags: ["-std=c23", "-fobjc-arc", "-Wall", "-Wextra", "-Wno-unused-parameter"]
-            frameworks: ["AppKit", "AVFoundation", "Accelerate", "CoreImage", "CoreMedia", "CoreText", "CoreVideo", "ImageIO", "Metal", "QuartzCore", "ScreenCaptureKit", "Speech", "UniformTypeIdentifiers", "Vision", "WebKit"]
+            frameworks: ["AppKit", "AVFoundation", "Accelerate", "CoreImage", "CoreMedia", "CoreText", "CoreVideo", "ImageIO", "Metal", "Network", "QuartzCore", "ScreenCaptureKit", "Speech", "UniformTypeIdentifiers", "VideoToolbox", "Vision", "WebKit"]
         }
         linux: Link {
             c_sources: ["native/shared/words.c", "native/shared/events.c", "native/shared/files.c", "native/shared/grade.c", "native/shared/overlay.c", "native/shared/reel.c", "native/linux/port.c", "native/linux/board.c", "native/linux/overlay_window.c", "native/linux/pictures.c", "native/linux/pages.c", "native/linux/panels.c", "native/linux/guide.c", "native/linux/film.c", "native/linux/record.c", "native/linux/portal.c", "native/linux/run.c", "native/linux/bridge.c", "native/shared/term.c", "native/shared/term_page.c"]

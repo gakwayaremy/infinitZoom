@@ -49,7 +49,7 @@ pub extern service Stage {
     fn controls_show(rows: [u8]) = "iz_controls_show"
     fn controls_hide() = "iz_controls_hide"
     fn recording_path(name: [u8], mut out: [u8]) -> u64 = "iz_recording_path"
-    fn record_start(path: [u8], whole: u64, mic: u64) = "iz_record_start"
+    fn record_start(path: [u8], stream: [u8], whole: u64, mic: u64) = "iz_record_start"
     fn record_stop() = "iz_record_stop"
     fn record_settle() = "iz_record_settle"
     fn record_pause() = "iz_record_pause"
@@ -128,6 +128,7 @@ pub enum Event {
     Chosen { code: u64, value: f64 }
     RecordingPaused
     RetakeAsked
+    StopAsked
     Asked { token: u64, line: str }
     Snapshot { token: u64, picture: str }
     Words { token: u64, text: str }
@@ -168,6 +169,7 @@ pub fn next_event() -> Option<Event> needs { Stage } {
         21 => Event.Snapshot { token: item, picture: text }
         22 => if a > 0.0 { Event.Words { token: item, text } } else { Event.NoWords { token: item, why: text } }
         23 => Event.RetakeAsked
+        31 => Event.StopAsked
         24 => Event.Chosen { code: item, value: a }
         25 => Event.CameraMenu
         26 => Event.SourceText { item, text }

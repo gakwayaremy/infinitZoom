@@ -574,13 +574,18 @@ static void close_reel(void) {
 
 static const IZReelPort g_port = {iz_bar_show, iz_bar_dress, iz_bar_hide, set_timer, roll, hold, join, close_reel};
 
-void iz_record_start(const uint8_t *path, size_t len, uint64_t whole, uint64_t mic) {
+void iz_record_start(const uint8_t *path, size_t len, const uint8_t *stream, size_t stream_len, uint64_t whole, uint64_t mic) {
+    (void)stream;
     if (iz_reel_open()) return;
+    if (stream_len) {
+        iz_emit_at(IZ_RECORDING, 0, 0, 0, REEL_FAILED, "Going live isn't available on Windows yet.");
+        return;
+    }
     char *file = iz_text(path, len);
     g_whole = whole != 0;
     g_mic = mic != 0;
     iz_overlay_whole_screen(g_whole);
-    iz_reel_begin(&g_port, file);
+    iz_reel_begin(&g_port, file, false);
     free(file);
 }
 
