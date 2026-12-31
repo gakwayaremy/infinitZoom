@@ -14,7 +14,7 @@
 
 ## Asking from inside the app
 
-The Ask window runs Claude Code on your computer for you, with only the tools above. It has no shell, file or web tools there, and the same questions come up before a recording or a deleted board. One request can run for 15 minutes.
+The Ask window runs Claude Code on your computer for you, with your skills and connected tools. The tools above run without asking. Anything else that needs permission is put to you in the app through an `approve` tool that only this window's server lists. The same questions come up before a recording or a deleted board. One request can run for 15 minutes.
 
 ## How a lesson gets made
 

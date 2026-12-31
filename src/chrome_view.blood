@@ -393,12 +393,13 @@ priv fn draw_question(a: infinitzoom.app.App, mut v: ui.View<infinitzoom.app.Msg
     let place = v.style(layer(a, if a.presenting { 12.0 } else { left_edge(a) }, 72.0 + head_room(a)))
     let box = v.style(ui.Style { pad: ui.Insets.all(16.0), ..infinitzoom.look.panel(14.0) })
     let words = v.style(infinitzoom.look.words(16.0, infinitzoom.look.FACE_STRONG, infinitzoom.look.INK))
-    let yes = if q.wish is .Delete { .. } { infinitzoom.host.worded("Move to Trash") } else { "Start recording" }
+    let yes = match q.wish { .Delete { .. } => infinitzoom.host.worded("Move to Trash"), .Record { .. } => "Start recording", .Allow { .. } => "Allow" }
     v.col("question-place", ui.Box { w: fixed(open_width(a)), h: .Hug, align: .Center, style: place }) { mut v =>
         v.col("question", ui.Box { w: fixed(420.0), h: .Hug, gap: 14.0, style: box }) { mut v =>
             v.text_box("text", q.text, fixed(388.0), .Hug, words)
             v.row("answers", ui.Box { w: .Fill, h: .Hug, justify: .End, gap: 6.0 }) { mut v =>
                 tool(mut v, "no", "xmark", "Don't allow", false, .AnswerAgent(false))
+                if q.wish is .Allow { .. } { tool(mut v, "always", "checkmark", "Allow for this chat", false, .AllowAlways) }
                 tool(mut v, "yes", "checkmark", yes, true, .AnswerAgent(true))
             }
         }

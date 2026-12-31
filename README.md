@@ -24,8 +24,8 @@ scripts/make-linux.sh
 You need Docker, and the script works from a Mac too. It puts a `.deb`, an `.rpm` and a `.tar.gz` in `dist/linux`, built for the processor you're on. Add `x86_64` or `arm64` to choose one.
 
 ```
-sudo apt install ./dist/linux/infinitzoom_0.0.12_amd64.deb
-sudo dnf install ./dist/linux/infinitzoom-0.0.12-1.x86_64.rpm
+sudo apt install ./dist/linux/infinitzoom_0.0.13_amd64.deb
+sudo dnf install ./dist/linux/infinitzoom-0.0.13-1.x86_64.rpm
 ```
 
 It needs glibc 2.38, so Ubuntu 24.04, Fedora 39 or anything newer. The archive runs from wherever you unpack it, but you have to install GTK 3, WebKitGTK 4.1 and GStreamer yourself. Recording needs an H.264 encoder: `gstreamer1.0-plugins-ugly` on Ubuntu, `gstreamer1-plugin-openh264` on Fedora. On a Wayland desktop the app runs through XWayland.
@@ -108,7 +108,7 @@ To show a note's bullets one at a time, select the note and click the bullet but
 
 If you have [Claude Code](https://claude.com/claude-code) installed and signed in, press A, or click Ask in the bottom left corner or above a card. A window opens beside the board. Say what you want, "make this interactive" for example, and watch it happen on the card. Reply in the same window and it remembers what you were talking about. Stop ends a request that's running.
 
-It uses your own Claude Code and its plan. From this window it can only work on your boards: it has no shell and can't edit files. The window is hidden while you present.
+It uses your own Claude Code and its plan, with your skills and connected tools. It works on your boards without asking. Before anything that Claude Code would ask about in a terminal, such as running a command or changing a file, a question appears in the app: allow it once, allow it for this chat, or refuse. The window is hidden while you present.
 
 ## Work with an AI agent in a terminal
 

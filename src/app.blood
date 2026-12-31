@@ -123,6 +123,7 @@ pub enum Msg {
     ToggleAgents
     CopySetup(bool)
     AnswerAgent(bool)
+    AllowAlways
     Ask
     CloseAsk
     Reframe
@@ -137,6 +138,7 @@ pub enum Msg {
 pub enum Wish {
     Record { camera: Option<bool>, microphone: Option<bool>, whole_screen: Option<bool> }
     Delete { board: str }
+    Allow { tool: str }
 }
 
 @derive(Eq, Show)
@@ -2066,6 +2068,7 @@ pub fn App.update(mut a: App, move msg: Msg) needs { std.sys.Fs, infinitzoom.sta
             a.say(if claude { "Copied. Paste it into a terminal and press Return." } else { "Copied. Paste it into your app's MCP settings." })
         }
         .AnswerAgent(yes) => a.answer_agent(yes)
+        .AllowAlways => a.allow_always()
     }
 }
 
@@ -2099,6 +2102,18 @@ pub fn App.asked_about(a: App) -> Option<infinitzoom.ask.Card> {
     .Some(infinitzoom.ask.Card { id, title: item.heading(), kind: infinitzoom.lesson.kind_name(item.kind) })
 }
 
+priv fn App.allow_always(mut a: App) needs { std.sys.Fs, infinitzoom.stage.Stage } {
+    let .Some(q) = a.question.clone() else { return }
+    let .Allow { tool } = q.wish else { return }
+    a.ask.allowed.push(tool.clone())
+    a.answer_agent(true)
+}
+
+priv fn App.drop_permission(mut a: App) needs { std.sys.Fs, infinitzoom.stage.Stage } {
+    let .Some(q) = a.question.clone() else { return }
+    if q.wish is .Allow { .. } { a.answer_agent(false) }
+}
+
 priv fn App.send_ask(mut a: App, words: str) needs { std.sys.Fs, infinitzoom.stage.Stage } {
     let clean = words.trim()
     if clean.is_empty() || a.ask.running is .Some(_) || !a.agents_allowed { return }
@@ -2120,14 +2135,17 @@ priv fn App.send_ask(mut a: App, words: str) needs { std.sys.Fs, infinitzoom.sta
     infinitzoom.stage.Stage.run(infinitzoom.ask.ITEM, token, 1, std.bytes.of_str(infinitzoom.ask.FILE), std.bytes.of_str(script), std.bytes.of_str(prompt))
 }
 
-priv fn App.ask_heard(mut a: App, token: u64, running: bool, code: i64, text: str) {
+priv fn App.ask_heard(mut a: App, token: u64, running: bool, code: i64, text: str) needs { std.sys.Fs, infinitzoom.stage.Stage } {
     let body = if running { text.clone() } else { infinitzoom.lesson.note_parts(text).1.clone() }
-    if a.ask.hear(token, running, code, body) && !a.ask.open { a.tell("${infinitzoom.ask.AGENT} is done. Press A to read the reply.") }
+    let finished = a.ask.hear(token, running, code, body)
+    if finished { a.drop_permission() }
+    if finished && !a.ask.open { a.tell("${infinitzoom.ask.AGENT} is done. Press A to read the reply.") }
     a.changed = true
 }
 
-priv fn App.stop_ask(mut a: App) needs { infinitzoom.stage.Stage } {
+priv fn App.stop_ask(mut a: App) needs { std.sys.Fs, infinitzoom.stage.Stage } {
     if a.ask.running is .None { return }
+    a.drop_permission()
     infinitzoom.stage.Stage.run_stop(infinitzoom.ask.ITEM)
     a.ask.stop()
 }

@@ -2,6 +2,7 @@ namespace infinitzoom.agent
 
 priv const COLORS: [str; 5] = ["yellow", "green", "blue", "coral", "white"]
 priv const ANSWER_NS: u64 = 60_000_000_000
+priv const PERMIT_NS: u64 = 600_000_000_000
 priv const MOST_CARDS: u64 = 200
 priv const ACTIVITY: u64 = 6
 
@@ -160,6 +161,7 @@ priv fn run(mut a: infinitzoom.app.App, token: u64, request: infinitzoom.wire.Re
         "create_lesson" => .Some(create_lesson(mut a, who, args, read<NewSections>(request.args)?.sections)?)
         "open_board" => .Some(open_board(mut a, who, args)?)
         "delete_board" => { ask_delete(mut a, token, who, args)?; .None }
+        "approve" => ask_permission(mut a, token, who, request.args)?
         "go_to" => .Some(go_to(mut a, args)?)
         "present" => {
             if !(a.tape is .Idle) { fail Refused { why: "A recording is running, so the board is already presenting. Use control_recording to stop it." } }
@@ -731,9 +733,19 @@ priv fn control_recording(mut a: infinitzoom.app.App, args: Args) -> str needs {
 
 priv fn put_question(mut a: infinitzoom.app.App, token: u64, who: str, text: str, move wish: infinitzoom.app.Wish) needs { infinitzoom.stage.Stage } fails { Refused } {
     if a.question is .Some(_) { fail Refused { why: "Another question is still waiting for the person." } }
-    a.question = .Some(infinitzoom.app.Question { token, who: who.clone(), text: text.clone(), wish, until_ns: a.now_ns + ANSWER_NS })
+    let wait = if wish is .Allow { .. } { PERMIT_NS } else { ANSWER_NS }
+    a.question = .Some(infinitzoom.app.Question { token, who: who.clone(), text: text.clone(), wish, until_ns: a.now_ns + wait })
     a.changed = true
     infinitzoom.stage.Stage.attention()
+}
+
+priv fn ask_permission(mut a: infinitzoom.app.App, token: u64, who: str, args: std.json.Value) -> Option<str> needs { infinitzoom.stage.Stage } fails { Refused } {
+    if a.ask.running is .None { fail Refused { why: "Nothing is being asked from the app." } }
+    let tool = (args.get("tool_name") ?? std.json.Value.Null).as_str() ?? ""
+    if a.ask.allowed.contains(tool) { return .Some("") }
+    let input = args.get("input") ?? std.json.Value.Null
+    put_question(mut a, token, who, infinitzoom.ask.permission_words(tool, input), .Allow { tool: tool.clone() })?
+    .None
 }
 
 priv fn ask_record(mut a: infinitzoom.app.App, token: u64, who: str, args: Args) needs { infinitzoom.stage.Stage } fails { Refused } {
@@ -754,12 +766,13 @@ priv fn ask_delete(mut a: infinitzoom.app.App, token: u64, who: str, args: Args)
 }
 
 pub fn decided(mut a: infinitzoom.app.App, q: infinitzoom.app.Question, yes: bool) needs { std.sys.Fs, infinitzoom.stage.Stage } {
-    let tool = if q.wish is .Delete { .. } { "delete_board" } else { "start_recording" }
+    let tool = match q.wish { .Delete { .. } => "delete_board", .Record { .. } => "start_recording", .Allow { .. } => "approve" }
     if !yes {
         finish(mut a, q.token, q.who, tool, false, "The person didn't allow it. Don't ask again unless they bring it up.")
         return
     }
     match q.wish {
+        .Allow { tool: wanted } => finish(mut a, q.token, q.who, "approve $wanted", true, "")
         .Record { camera, microphone, whole_screen } => {
             if !(a.tape is .Idle) { finish(mut a, q.token, q.who, tool, false, "A recording is already running."); return }
             a.microphone = microphone ?? a.microphone

@@ -7,7 +7,10 @@ priv const MISSING: i64 = 213
 priv const TIMED_OUT: i64 = -1
 priv const TOO_MUCH: i64 = -2
 priv const STOPPED: i64 = -3
-priv const TOOLS: str = "mcp__infinitzoom"
+priv const ALWAYS: str = "mcp__infinitzoom,Skill"
+priv const APPROVER: str = "mcp__infinitzoom__approve"
+priv const SHOWN_CHARS: u64 = 600
+priv const SHOWN_LINES: u64 = 10
 priv const SHOWN_STEPS: u64 = 4
 
 pub struct Part { pub words: str, pub step: bool }
@@ -24,6 +27,7 @@ pub struct Chat {
     pub signed_out: bool = false
     pub session: str = ""
     pub running: Option<u64> = .None
+    pub allowed: Vec<str> = []
 }
 
 pub struct Reading {
@@ -37,7 +41,7 @@ pub struct Reading {
 pub fn folder(root: str) -> str { std.path.join(root, "ask") }
 
 pub fn config(program: str, root: str) -> str {
-    "{\"mcpServers\":{\"infinitzoom\":{\"command\":${std.json.encode(program)},\"args\":[\"mcp\"],\"env\":{\"INFINITZOOM_HOME\":${std.json.encode(root)}}}}}"
+    "{\"mcpServers\":{\"infinitzoom\":{\"command\":${std.json.encode(program)},\"args\":[\"mcp\",\"ask\"],\"env\":{\"INFINITZOOM_HOME\":${std.json.encode(root)}}}}}"
 }
 
 pub fn is_session(id: str) -> bool {
@@ -55,7 +59,7 @@ priv fn sh_quoted(text: str) -> str { "'${std.text.replace(text, "'", "'\\''")}'
 
 priv fn flags(session: str) -> str {
     let resume = if is_session(session) { " --resume $session" } else { "" }
-    "-p --output-format stream-json --verbose --mcp-config mcp.json --strict-mcp-config --tools \"\" --allowedTools $TOOLS$resume"
+    "-p --output-format stream-json --verbose --mcp-config mcp.json --allowedTools $ALWAYS --disallowedTools AskUserQuestion --permission-prompt-tool $APPROVER$resume"
 }
 
 pub fn script_on(on: std.os.Os, root: str, session: str) -> str {
@@ -72,7 +76,7 @@ pub fn prompt(board: str, board_id: str, card: Option<Card>, words: str) -> str 
     } else {
         "No card is selected, so they mean the whole board."
     }
-    "You are answering from a small window inside infinitZoom, next to the person's lesson board. Use the infinitzoom tools to do what they ask, right away. Reply in one to three short plain sentences with no headings, lists or Markdown. Ask one question only when you can't sensibly guess.\nWhen they want something interactive, make an html card with buttons, inputs or sliders and a script, so the presenter can click it live.\nBoard: \"$board\" (id $board_id).\n$looking\n\nThey wrote:\n$words\n"
+    "You are answering from a small window inside infinitZoom, next to the person's lesson board. Use the infinitzoom tools to do what they ask, right away. Reply in one to three short plain sentences with no headings, lists or Markdown. Ask one question only when you can't sensibly guess. Use their skills and other tools when they ask; the app checks with them before anything that needs permission.\nWhen they want something interactive, make an html card with buttons, inputs or sliders and a script, so the presenter can click it live.\nBoard: \"$board\" (id $board_id).\n$looking\n\nThey wrote:\n$words\n"
 }
 
 pub fn step_words(tool: str) -> str {
@@ -95,11 +99,44 @@ pub fn step_words(tool: str) -> str {
         "play_video" => "Playing the video"
         "start_recording" => "Asking to record"
         "control_recording" => "Controlling the recording"
+        "Skill" => "Using a skill"
+        "Bash" => "Running a command"
+        "Read" | "Glob" | "Grep" => "Reading files"
+        "Write" | "Edit" | "NotebookEdit" => "Changing a file"
+        "WebFetch" | "WebSearch" => "Looking on the web"
         _ => "Working"
     }
 }
 
 priv fn text_at(v: std.json.Value, key: str) -> str { (v.get(key) ?? std.json.Value.Null).as_str() ?? "" }
+
+priv fn clipped(text: str) -> str {
+    let lines = std.text.lines(text)
+    let kept: Vec<str> = []
+    for line in lines {
+        if kept.len() == SHOWN_LINES { break }
+        kept.push(line.clone())
+    }
+    let shown = std.text.join(kept, "\n")
+    if shown.len() > SHOWN_CHARS { shown = shown[0..shown.floor_char_boundary(SHOWN_CHARS)].clone() }
+    if shown.len() < text.trim().len() { "$shown\n(more not shown)" } else { shown }
+}
+
+pub fn permission_words(tool: str, input: std.json.Value) -> str {
+    let command = text_at(input, "command")
+    let path = text_at(input, "file_path")
+    let url = text_at(input, "url")
+    let (doing, detail) = if !command.is_empty() {
+        ("run this command", command)
+    } else if !path.is_empty() {
+        (if tool == "Read" { "read this file" } else { "change this file" }, path)
+    } else if !url.is_empty() {
+        ("open this page", url)
+    } else {
+        ("use $tool with", input.encode())
+    }
+    "$AGENT wants to $doing:\n\n${clipped(detail.trim())}"
+}
 
 priv fn add_step(mut parts: Vec<Part>, words: str) {
     if parts.len() > 0 {
@@ -203,6 +240,7 @@ pub fn Chat.clear(mut c: Chat) {
     c.signed_out = false
     c.session = ""
     c.running = .None
+    c.allowed = []
 }
 
 pub fn Chat.shown(c: Chat) -> Vec<Part> {

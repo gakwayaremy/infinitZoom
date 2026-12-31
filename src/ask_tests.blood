@@ -77,7 +77,7 @@ test "a folder with a quote stays one word" {
 test "the agent only gets the board tools" {
     for on in [std.os.Os.MacOs, std.os.Os.Linux, std.os.Os.Windows] {
         let script = infinitzoom.ask.script_on(on, "/tmp/boards", "")
-        assert script.contains("--strict-mcp-config --tools \"\" --allowedTools mcp__infinitzoom")
+        assert script.contains("--allowedTools mcp__infinitzoom,Skill --disallowedTools AskUserQuestion --permission-prompt-tool mcp__infinitzoom__approve")
     }
 }
 
@@ -93,4 +93,18 @@ test "only the last few steps are listed" {
     c.parts.push(infinitzoom.ask.Part { words: "All done.", step: false })
     let shown = c.shown()
     assert shown.len() == 5 && shown[0].words == "step 5"
+}
+
+test "a permission question shows what would run, and says when it is cut" {
+    let short = std.json.decode<std.json.Value>("{\"command\":\"touch a.txt\"}") catch { _ => std.json.Value.Null }
+    assert infinitzoom.ask.permission_words("Bash", short) == "Claude Code wants to run this command:\n\ntouch a.txt"
+
+    let tall = std.json.decode<std.json.Value>("{\"command\":\"a\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\nrm -rf x\"}") catch { _ => std.json.Value.Null }
+    assert infinitzoom.ask.permission_words("Bash", tall).contains("(more not shown)")
+}
+
+test "an answer becomes what Claude Code expects" {
+    let input = std.json.decode<std.json.Value>("{\"command\":\"ls\"}") catch { _ => std.json.Value.Null }
+    assert infinitzoom.wire.verdict(infinitzoom.wire.Reply { ok: true, text: "" }, input) == "{\"behavior\":\"allow\",\"updatedInput\":{\"command\":\"ls\"}}"
+    assert infinitzoom.wire.verdict(infinitzoom.wire.Reply { ok: false, text: "No." }, input) == "{\"behavior\":\"deny\",\"message\":\"No.\"}"
 }

@@ -1,6 +1,6 @@
 namespace infinitzoom.wire
 
-priv const VERSION: str = "0.0.12"
+priv const VERSION: str = "0.0.13"
 priv const PROTOCOLS: [str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
 
 @derive(std.Json)
@@ -69,7 +69,18 @@ priv fn plan_prompt(topic: str) -> str {
     "{\"messages\":[{\"role\":\"user\",\"content\":{\"type\":\"text\",\"text\":${quoted(words)}}}]}"
 }
 
-pub fn serve(root: str) needs { std.sys.Stdio, infinitzoom.stage.Stage } {
+priv const APPROVE: str = r#",{"name":"approve","description":"Asks the person in the app whether a tool may run. Claude Code calls this itself.","inputSchema":{"type":"object","properties":{"tool_name":{"type":"string"},"input":{"type":"object"},"tool_use_id":{"type":"string"}}}}]"#
+
+priv fn listed(asking: bool) -> str {
+    let all = std.text.replace(infinitzoom.tools.catalog(), "\n", "")
+    if asking { "${all[0..all.len() - 1]}$APPROVE" } else { all }
+}
+
+pub fn verdict(reply: Reply, input: std.json.Value) -> str {
+    if reply.ok { "{\"behavior\":\"allow\",\"updatedInput\":${input.encode()}}" } else { "{\"behavior\":\"deny\",\"message\":${quoted(reply.text)}}" }
+}
+
+pub fn serve(root: str, asking: bool) needs { std.sys.Stdio, infinitzoom.stage.Stage } {
     let reader = std.io.StdinLineReader.new(std.io.Options {})
     let who = "An agent"
     while true {
@@ -93,7 +104,7 @@ pub fn serve(root: str) needs { std.sys.Stdio, infinitzoom.stage.Stage } {
                 result(call.id, "{\"protocolVersion\":${quoted(version)},\"capabilities\":{\"tools\":{},\"prompts\":{}},\"serverInfo\":{\"name\":\"infinitzoom\",\"title\":\"infinitZoom\",\"version\":${quoted(VERSION)}},\"instructions\":${quoted(infinitzoom.host.worded(infinitzoom.tools.GUIDE))}}")
             }
             "ping" => result(call.id, "{}")
-            "tools/list" => result(call.id, "{\"tools\":${std.text.replace(infinitzoom.tools.catalog(), "\n", "")}}")
+            "tools/list" => result(call.id, "{\"tools\":${listed(asking)}}")
             "prompts/list" => result(call.id, PROMPTS)
             "prompts/get" => {
                 let given = call.params.get("arguments") ?? std.json.Value.Null
@@ -102,7 +113,13 @@ pub fn serve(root: str) needs { std.sys.Stdio, infinitzoom.stage.Stage } {
             "tools/call" => {
                 let args = call.params.get("arguments") ?? std.json.Value.Null
                 let tool = text_at(call.params, "name")
-                result(call.id, tool_result(run(root, tool, who, move args)))
+                if asking && tool == "approve" {
+                    let input = args.get("input") ?? std.json.Value.Null
+                    let answered = ask(root, Request { tool: tool.clone(), who: who.clone(), args: args.clone() })
+                    result(call.id, tool_result(Reply { ok: true, text: verdict(answered, input) }))
+                } else {
+                    result(call.id, tool_result(run(root, tool, who, move args)))
+                }
             }
             other => failure(call.id, -32601, "infinitZoom doesn't support $other.")
         }
@@ -144,7 +161,7 @@ priv const HELP: str = "infinitZoom from the command line\n\n  infinitZoom mcp  
 
 pub fn command(root: str, args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, infinitzoom.stage.Stage } {
     match args[0] {
-        "mcp" => { serve(root); 0u8 }
+        "mcp" => { serve(root, args.len() > 1 && args[1] == "ask"); 0u8 }
         "tools" => { let _ = say(infinitzoom.tools.catalog()); 0u8 }
         "help" | "--help" | "-h" => {
             let asked = if args.len() > 1 { args[1].clone() } else { "" }
