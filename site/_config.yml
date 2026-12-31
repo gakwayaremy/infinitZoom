@@ -1,5 +1,5 @@
 title: infinitZoom
-description: A canvas for people who teach on video
+description: Make videos and live streams from one big board
 repo: https://github.com/gakwayaremy/infinitZoom
 repository: gakwayaremy/infinitZoom
 markdown: kramdown
@@ -8,7 +8,7 @@ defaults:
     values: { layout: doc }
 docs:
   - { page: start.html, title: Install }
-  - { page: lesson.html, title: Make a lesson }
+  - { page: board.html, title: Build a board }
   - { page: cards.html, title: "HTML, code and terminals" }
   - { page: record.html, title: Record }
   - { page: live.html, title: Go live }

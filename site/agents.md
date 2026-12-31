@@ -15,7 +15,7 @@ Open the Ask window, click the terminal icon at its top, copy the setup and past
 claude mcp add --scope user infinitzoom -- "/path/to/infinitZoom" mcp
 ```
 
-Then ask for what you want: "Plan a six minute lesson on lighting a talking head", "Write a script for every card", "What do I still need to film?"
+Then ask for what you want: "Plan a six minute video on lighting a talking head", "Write a script for every card", "What do I still need to film?"
 
 The agent works on the board you have open and you see each change. Cmd Z takes a change back. Recording and deleting a board always wait for your answer in the app, and agents have no tool to run code or type in a terminal. You can turn agent access off in the same panel.
 

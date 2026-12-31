@@ -1,6 +1,8 @@
 # infinitZoom
 
-A canvas for people who teach on video. Put your images, videos, PDFs, websites, HTML designs, code, terminals and notes on one big board, then click anything to fly to it while you record.
+Make videos and live streams from one big board. Put your images, videos, PDFs, websites, HTML designs, code, terminals and notes on a canvas, then click anything to fly to it while you record or stream. The camera moves, the title cards and the broadcast happen in the same app.
+
+It's for people who make content on a screen: tutorials, explainers, product demos, reviews, talks, courses and live shows.
 
 ![infinitZoom in use: writing a note, running code on a card, opening the record and go live panels, then presenting](site/media/demo.png)
 
@@ -8,7 +10,7 @@ A canvas for people who teach on video. Put your images, videos, PDFs, websites,
 
 | | |
 |---|---|
-| ![A board with a drawing, notes, a code card and a table](site/media/board.png) Lay the lesson out on one board | ![A code card with its output underneath](site/media/code.png) Run code where it sits |
+| ![A board with a drawing, notes, a code card and a table](site/media/board.png) Lay the whole video out on one board | ![A code card with its output underneath](site/media/code.png) Run code where it sits |
 | ![Recording, with the outline only the presenter sees](site/media/presenting.png) An outline only you see | ![The Go live panel](site/media/live.png) Go live from the same board |
 
 It's written in [Blood](https://github.com/anomalyco/blood) and runs on macOS 15 or later and on Linux. It also builds for Windows, which has had much less testing; see [Windows](#windows).
@@ -69,7 +71,7 @@ The list on the left is your running order. Click a row to fly there, and use th
 
 While you present, a small outline floats over the board. It marks the card on screen and shows how much time is left. Click a card to jump to it, drag the outline by its top to move it, and press O to hide it or bring it back. Its buttons turn on your camera, open your script, record and end the presentation. R records too, and stopping a recording leaves you presenting. Right-clicking an empty part of the board gives you the same controls.
 
-The bar along the bottom shows which card you're on, how long the lesson runs, what you still have to add, and whether your work is saved. Zoom is on its right side. The title bar has the name of the board.
+The bar along the bottom shows which card you're on, how long the video runs, what you still have to add, and whether your work is saved. Zoom is on its right side. The title bar has the name of the board.
 
 ## Design it with HTML, code and Markdown
 
@@ -107,7 +109,7 @@ Nothing from a terminal is saved with the board, so a card you've flown away fro
 
 ## Plan it
 
-Write what the viewer will learn under the board's name. The list on the left groups cards by section, and the bar at the bottom adds up the running time from your scripts.
+Write what the video is about under the board's name. The list on the left groups cards by section, and the bar at the bottom adds up the running time from your scripts.
 
 A dashed circle in the list is a planned card: a placeholder for something you still have to supply. Drop the file on the card and it takes the card's place, title and script.
 
@@ -127,7 +129,7 @@ To drive the app from a terminal or another app that speaks MCP, open the window
 claude mcp add --scope user infinitzoom -- "/path/to/infinitZoom.app/Contents/MacOS/infinitZoom" mcp
 ```
 
-Then ask for what you want: "Plan a six minute lesson on lighting a talking head", "Write a script for every card", "What do I still need to film?", "Design an animated opening card in HTML", "Go to the next card". In Claude Code there's also a ready-made prompt, `/mcp__infinitzoom__plan_lesson`.
+Then ask for what you want: "Plan a six minute video on lighting a talking head", "Write a script for every card", "What do I still need to film?", "Design an animated opening card in HTML", "Go to the next card". In Claude Code there's also a ready-made prompt, `/mcp__infinitzoom__plan_lesson`.
 
 The agent works on the board you have open and you see each change as it happens. Cmd Z takes a change back. An agent can undo its own last change and never yours. Recording and deleting a board always wait for your answer in the app. You can turn agent access off in the same panel.
 
@@ -164,7 +166,7 @@ To play part of a video, pause at the right moment and use the two arrow buttons
 
 ## Open and close it
 
-Turn on Opener or Closing where you start a recording. Each one adds a card to the board: a title card made from the board's name and what the viewer will learn, and a "Thanks for watching" card. Double-click a card to change what it says and how it looks.
+Turn on Opener or Closing where you start a recording. Each one adds a card to the board: a title card made from the board's name and the line under it, and a "Thanks for watching" card. Double-click a card to change what it says and how it looks.
 
 A recording then starts on the opener, holds it for four seconds and flies to your first card. A card with its own planned time holds that long, and a video plays to its end. When you press Stop, the app flies to the closing, holds it and ends. Press Stop again to end at once. Arrow keys skip both cards while they're switched on.
 

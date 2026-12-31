@@ -1,7 +1,7 @@
 Name: infinitzoom
 Version: %{app_version}
 Release: 1
-Summary: Canvas for teaching on video
+Summary: Canvas for making videos and live streams
 License: MIT AND OFL-1.1
 Requires: gstreamer1-plugins-base, gstreamer1-plugins-good
 Recommends: gstreamer1-plugins-ugly-free, gstreamer1-plugins-bad-free, glib-networking, gstreamer1-plugin-openh264, gstreamer1-plugin-libav, pipewire-gstreamer, mesa-vulkan-drivers

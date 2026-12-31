@@ -1,5 +1,5 @@
 ---
-title: Make a lesson
+title: Build a board
 ---
 ![A board with cards laid out in running order](media/board.png)
 
@@ -19,7 +19,7 @@ Two fingers pan and a pinch zooms. So does Cmd with scroll or a mouse wheel. Pre
 
 The list on the left is your running order. Click a row to fly there, and use the arrows on the selected row to move it.
 
-Write what the viewer will learn under the board's name. Sections group the list, and the bar along the bottom adds up the running time from your scripts.
+Write what the video is about under the board's name. Sections group the list, and the bar along the bottom adds up the running time from your scripts.
 
 A dashed circle in the list is a planned card, a placeholder for something you still have to supply. Drop the file on the card and it takes the card's place, title and script.
 

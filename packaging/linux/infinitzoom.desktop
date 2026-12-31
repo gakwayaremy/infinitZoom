@@ -1,10 +1,10 @@
 [Desktop Entry]
 Type=Application
 Name=infinitZoom
-Comment=A canvas for teaching on video
+Comment=Make videos and live streams from one big board
 Exec=infinitzoom
 Icon=infinitzoom
 Terminal=false
 Categories=Education;AudioVideo;Presentation;
-Keywords=lesson;teach;record;canvas;zoom;whiteboard;
+Keywords=video;stream;present;tutorial;record;canvas;zoom;whiteboard;
 StartupWMClass=infinitZoom

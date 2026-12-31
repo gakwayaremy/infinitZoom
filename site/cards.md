@@ -15,7 +15,7 @@ A card is 1280 by 720 points until you resize it. Playfair Display and Figtree a
 
 Press I, or paste or drop some code. It gets colors and line numbers, and the text is as large as the card allows. The bar above the card changes the language and background.
 
-Click **Run**, or press G, and the output appears under the code while the program is still running. Results are hidden when you start presenting, so the audience sees them when you run the code.
+Click **Run**, or press G, and the output appears under the code while the program is still running. Results are hidden when you start presenting, so your viewers see them when you run the code.
 
 JavaScript, SQL and shell work on any Mac. Elsewhere they need Node, SQLite and, on Windows, Bash. Python, Blood, TypeScript, Swift, C, C++, Go, Rust, Ruby, Java, Kotlin, C# and PHP use the tools you've installed.
 
