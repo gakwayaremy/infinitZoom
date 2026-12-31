@@ -1,7 +1,7 @@
 namespace infinitzoom.guide
 
 @derive(Copy, Eq, Show)
-pub enum Order { Camera, Script, Outline, Stop }
+pub enum Order { Camera, Script, Outline, Stop, Record }
 
 priv const FIRST_CODE: u64 = 300
 priv const AHEAD: u64 = 0
@@ -9,11 +9,11 @@ priv const HERE: u64 = 1
 priv const PASSED: u64 = 2
 
 pub fn code(order: Order) -> u64 {
-    FIRST_CODE + match order { .Camera => 0, .Script => 1, .Outline => 2, .Stop => 3 }
+    FIRST_CODE + match order { .Camera => 0, .Script => 1, .Outline => 2, .Stop => 3, .Record => 4 }
 }
 
 pub fn read(chosen: u64) -> Option<Order> {
-    for order in [Order.Camera, Order.Script, Order.Outline, Order.Stop] { if code(order) == chosen { return .Some(order) } }
+    for order in [Order.Camera, Order.Script, Order.Outline, Order.Stop, Order.Record] { if code(order) == chosen { return .Some(order) } }
     .None
 }
 
@@ -31,7 +31,7 @@ pub fn remaining(b: infinitzoom.board.Board, here: Option<u64>) -> str {
     if seconds < 1.0 { "" } else if seconds < 60.0 { "under 1 min left" } else { "about ${std.f64.round(seconds / 60.0).to_u64()} min left" }
 }
 
-pub fn rows(b: infinitzoom.board.Board, here: Option<u64>, camera: bool, script: bool) -> str {
+pub fn rows(b: infinitzoom.board.Board, here: Option<u64>, camera: bool, script: bool, recording: bool) -> str {
     let title = b.name.clone()
     if here is .Some(id) { if b.item(id) is .Some(item) { title = item.heading() } }
     let place = infinitzoom.lesson.counted(b, here)
@@ -45,16 +45,18 @@ pub fn rows(b: infinitzoom.board.Board, here: Option<u64>, camera: bool, script:
     }
     out.push("button\t${code(.Camera)}\tCamera\t${flag(camera)}")
     out.push("button\t${code(.Script)}\tScript\t${flag(script)}")
+    out.push("button\t${code(.Record)}\t${if recording { "Stop" } else { "Record" }}\t${flag(recording)}")
     out.push("button\t${code(.Stop)}\tEnd\t0")
     std.text.join(out, "\n")
 }
 
-pub fn menu(camera: bool, script: bool, outline: bool) -> str {
+pub fn menu(camera: bool, script: bool, outline: bool, recording: bool) -> str {
     let rows: Vec<str> = [
         "item\t${code(.Camera)}\tCamera\t${flag(camera)}\tC"
         "item\t${code(.Outline)}\tOutline only you see\t${flag(outline)}\to"
         "item\t${code(.Script)}\tScript only you see\t${flag(script)}\tt"
         "line"
+        "item\t${code(.Record)}\t${if recording { "Stop recording" } else { "Record" }}\t0\tr"
         "item\t${code(.Stop)}\tStop presenting\t0\tp"
     ]
     std.text.join(rows, "\n")

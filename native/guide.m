@@ -83,7 +83,7 @@ static NSColor *tinted(uint32_t rgb) {
     self.panel = iz_side_panel(frame, NSWindowStyleMaskClosable | NSWindowStyleMaskResizable);
     self.panel.title = @"Outline (only you see this)";
     self.panel.backgroundColor = tinted(0x262626);
-    self.panel.contentMinSize = NSMakeSize(240, 220);
+    self.panel.contentMinSize = NSMakeSize(260, 220);
     self.panel.movableByWindowBackground = YES;
     self.panel.delegate = self;
     NSView *body = self.panel.contentView;
@@ -120,7 +120,10 @@ static NSColor *tinted(uint32_t rgb) {
     self.here = 0;
     [self.foot.subviews.copy makeObjectsPerformSelector:@selector(removeFromSuperview)];
     double wide = self.scroller.contentSize.width, depth = 0, across = kGuidePad;
-    double third = (self.foot.bounds.size.width - kGuidePad * 2 - 12) / 3;
+    NSUInteger choices = [rows indexesOfObjectsPassingTest:^BOOL(NSArray<NSString *> *row, NSUInteger i, BOOL *stop) {
+                             return [row[0] isEqualToString:@"button"];
+                         }].count;
+    double share = (self.foot.bounds.size.width - kGuidePad * 2 - 6 * (choices - 1.0)) / MAX(choices, 1);
     IZGuideList *list = [[IZGuideList alloc] initWithFrame:NSMakeRect(0, 0, wide, 10)];
     list.autoresizingMask = NSViewWidthSizable;
     for (NSArray<NSString *> *row in rows) {
@@ -132,11 +135,11 @@ static NSColor *tinted(uint32_t rgb) {
             [list addSubview:stop];
             depth += kGuideRow + 2;
         } else if ([row[0] isEqualToString:@"button"]) {
-            IZGuideButton *button = [self buttonNamed:row[2] item:row[1] action:@selector(press:) frame:NSMakeRect(across, 10, third, 28)];
+            IZGuideButton *button = [self buttonNamed:row[2] item:row[1] action:@selector(press:) frame:NSMakeRect(across, 10, share, 28)];
             button.autoresizingMask = NSViewWidthSizable | NSViewMinXMargin | NSViewMaxXMargin;
             self.buttons[@(button.item)] = button;
             [self.foot addSubview:button];
-            across += third + 6;
+            across += share + 6;
         }
     }
     list.frame = NSMakeRect(0, 0, wide, depth);
@@ -168,6 +171,7 @@ static NSColor *tinted(uint32_t rgb) {
         } else if ([row[0] isEqualToString:@"button"]) {
             IZGuideButton *button = self.buttons[key];
             BOOL on = row[3].boolValue;
+            button.title = row[2];
             [self name:button font:iz_font(NO, 13.5) ink:on ? 0xFFFFFF : 0xF2F2F2 indent:-1];
             button.layer.backgroundColor = tinted(on ? 0x1668DC : 0x3A3A3A).CGColor;
         }

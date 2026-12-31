@@ -209,14 +209,19 @@ test "the presenter outline marks the card on screen and what is behind and ahea
     let first = b.add(.Note, room, "", "One\ttab")
     let second = b.add(.Note, room, "", "Two")
     let third = b.add(.Note, room, "", "Three")
-    let rows = infinitzoom.guide.rows(b, .Some(second), true, false).split("\n")
+    let rows = infinitzoom.guide.rows(b, .Some(second), true, false, false).split("\n")
     assert rows[0] == "head\tTwo\tCard 2 of 3"
     assert rows[1] == "stop\t$first\tOne tab\t2\t1"
     assert rows[2] == "stop\t$second\tTwo\t1\t1"
     assert rows[3] == "stop\t$third\tThree\t0\t1"
     assert rows[4].ends_with("Camera\t1")
     assert rows[5].ends_with("Script\t0")
-    assert infinitzoom.guide.rows(b, .None, false, false).starts_with("head\tLighting\t3 cards\n")
+    assert rows[6].ends_with("\tRecord\t0")
+    assert rows[7].ends_with("\tEnd\t0")
+    assert infinitzoom.guide.rows(b, .Some(second), true, false, true).contains("\tStop\t1")
+    assert infinitzoom.guide.menu(false, false, true, false).contains("\tRecord\t0\tr")
+    assert infinitzoom.guide.menu(false, false, true, true).contains("\tStop recording\t0\tr")
+    assert infinitzoom.guide.rows(b, .None, false, false, false).starts_with("head\tLighting\t3 cards\n")
 }
 
 test "the presenter outline counts the time from the card on screen" {
@@ -233,7 +238,7 @@ test "the presenter outline counts the time from the card on screen" {
 }
 
 test "presenter controls keep their codes apart from the camera and new cards" {
-    for order in [infinitzoom.guide.Order.Camera, infinitzoom.guide.Order.Script, infinitzoom.guide.Order.Outline, infinitzoom.guide.Order.Stop] {
+    for order in [infinitzoom.guide.Order.Camera, infinitzoom.guide.Order.Script, infinitzoom.guide.Order.Outline, infinitzoom.guide.Order.Stop, infinitzoom.guide.Order.Record] {
         let code = infinitzoom.guide.code(order)
         assert infinitzoom.guide.read(code) == .Some(order)
         assert infinitzoom.face.read(code, 0.0) is .None

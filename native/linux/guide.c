@@ -157,7 +157,9 @@ static void dress_guide(char **lines) {
             set_class(stop, "passed", *row[3] == '2');
             if (*row[3] == '1') here = stop;
         } else if (parts > 3 && strcmp(row[0], "button") == 0) {
-            set_class(g_hash_table_lookup(g_guide.buttons, row[1]), "on", *row[3] == '1');
+            GtkWidget *button = g_hash_table_lookup(g_guide.buttons, row[1]);
+            gtk_label_set_text(GTK_LABEL(gtk_bin_get_child(GTK_BIN(button))), row[2]);
+            set_class(button, "on", *row[3] == '1');
         }
         g_strfreev(row);
     }

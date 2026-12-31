@@ -764,7 +764,7 @@ void iz_panels_open(void) {
     g_editor_brush = CreateSolidBrush(tint(EDITOR_COLOR));
 }
 
-enum { GUIDE_WIDTH = 300, GUIDE_HEIGHT = 460, GUIDE_HEAD = 62, GUIDE_FOOT = 48, GUIDE_ROW = 32, GUIDE_BUTTONS = 3 };
+enum { GUIDE_WIDTH = 300, GUIDE_HEIGHT = 460, GUIDE_HEAD = 62, GUIDE_FOOT = 48, GUIDE_ROW = 32, GUIDE_BUTTONS = 4 };
 
 typedef struct {
     uint64_t item;

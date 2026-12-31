@@ -24,8 +24,8 @@ scripts/make-linux.sh
 You need Docker, and the script works from a Mac too. It puts a `.deb`, an `.rpm` and a `.tar.gz` in `dist/linux`, built for the processor you're on. Add `x86_64` or `arm64` to choose one.
 
 ```
-sudo apt install ./dist/linux/infinitzoom_0.0.13_amd64.deb
-sudo dnf install ./dist/linux/infinitzoom-0.0.13-1.x86_64.rpm
+sudo apt install ./dist/linux/infinitzoom_0.0.14_amd64.deb
+sudo dnf install ./dist/linux/infinitzoom-0.0.14-1.x86_64.rpm
 ```
 
 It needs glibc 2.38, so Ubuntu 24.04, Fedora 39 or anything newer. The archive runs from wherever you unpack it, but you have to install GTK 3, WebKitGTK 4.1 and GStreamer yourself. Recording needs an H.264 encoder: `gstreamer1.0-plugins-ugly` on Ubuntu, `gstreamer1-plugin-openh264` on Fedora. On a Wayland desktop the app runs through XWayland.
@@ -58,7 +58,7 @@ Click a card to fly to it. A video starts playing when you land and pauses when 
 
 The list on the left is your running order. Click a row to fly there, and use the arrows on the selected row to move it. Present hides every control, goes full screen and steps through that list.
 
-While you present, a small outline floats over the board. It marks the card on screen and shows how much time is left. Click a card to jump to it, drag the outline by its top to move it, and press O to hide it or bring it back. Its buttons turn on your camera, open your script and end the presentation. Right-clicking an empty part of the board gives you the same controls.
+While you present, a small outline floats over the board. It marks the card on screen and shows how much time is left. Click a card to jump to it, drag the outline by its top to move it, and press O to hide it or bring it back. Its buttons turn on your camera, open your script, record and end the presentation. R records too, and stopping a recording leaves you presenting. Right-clicking an empty part of the board gives you the same controls.
 
 The bar along the bottom shows which card you're on, how long the lesson runs, what you still have to add, and whether your work is saved. Zoom is on its right side. The title bar has the name of the board.
 

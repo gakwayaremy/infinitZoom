@@ -216,6 +216,7 @@ pub struct App {
     pub panel: Panel = .Closed
     pub outline: bool = true
     pub presenting: bool = false
+    priv keep_presenting: bool = false
     pub mark: Mark = .Off
     pub face: infinitzoom.face.Shape = .Off
     pub look: infinitzoom.face.Settings = infinitzoom.face.Settings {}
@@ -817,12 +818,18 @@ pub fn App.start_recording(mut a: App) needs { infinitzoom.stage.Stage } {
     a.marks = []
     a.tape_seconds = 0.0
     a.resume_video = false
+    a.keep_presenting = a.presenting
+    let replay: Option<u64> = .None
     if a.playing is .Some(p) {
         infinitzoom.stage.Stage.video_close(p.item)
         a.playing = .None
-        if a.focus == .Some(p.item) { a.focus = .None }
+        if a.focus == .Some(p.item) {
+            a.focus = .None
+            if a.presenting { replay = .Some(p.item) }
+        }
     }
     if !a.whole_screen { a.set_presenting(true) }
+    if replay is .Some(id) { a.fly_to(id) }
     let path = infinitzoom.stage.recording_path(a.board.name)
     infinitzoom.stage.Stage.record_start(std.bytes.of_str(path), if a.whole_screen { 1 } else { 0 }, if a.microphone { 1 } else { 0 })
 }
@@ -916,7 +923,7 @@ pub fn App.tell(mut a: App, text: str) { if !a.presenting && a.tape is .Idle { a
 priv fn App.recording_over(mut a: App) needs { infinitzoom.stage.Stage } {
     a.tape = .Idle
     a.pick(.Off)
-    a.set_presenting(false)
+    if !a.keep_presenting { a.set_presenting(false) }
     a.changed = true
 }
 
@@ -1463,7 +1470,7 @@ priv fn App.paint_words(mut a: App, id: u64) needs { infinitzoom.stage.Stage } {
 }
 
 priv fn App.sync_guide(mut a: App) needs { infinitzoom.stage.Stage } {
-    let rows = if a.presenting && a.guide_open { infinitzoom.guide.rows(a.board, a.heading_to(), !(a.face is .Off), a.script_open) } else { "" }
+    let rows = if a.presenting && a.guide_open { infinitzoom.guide.rows(a.board, a.heading_to(), !(a.face is .Off), a.script_open, !(a.tape is .Idle)) } else { "" }
     if rows == a.guide_shown { return }
     if rows.is_empty() { infinitzoom.stage.Stage.guide_hide() } else { infinitzoom.stage.Stage.guide_show(std.bytes.of_str(rows)) }
     a.guide_shown = move rows
@@ -1474,7 +1481,13 @@ priv fn App.guided(mut a: App, order: infinitzoom.guide.Order) needs { std.sys.F
         .Camera => a.update(.ToggleFace)
         .Script => a.update(.ToggleScript)
         .Outline => a.update(.ToggleOutline)
-        .Stop => if a.tape is .Idle { a.set_presenting(false) } else { infinitzoom.stage.Stage.record_stop() }
+        .Stop => if a.tape is .Idle {
+            a.set_presenting(false)
+        } else {
+            a.keep_presenting = false
+            infinitzoom.stage.Stage.record_stop()
+        }
+        .Record => a.update(.ToggleRecordPanel)
     }
 }
 
@@ -1960,7 +1973,7 @@ pub fn App.update(mut a: App, move msg: Msg) needs { std.sys.Fs, infinitzoom.sta
         .Present => a.set_presenting(!a.presenting)
         .Escape => a.escape()
         .ToggleOutline => if a.presenting { a.guide_open = !a.guide_open } else { a.outline = !a.outline; a.reframe() }
-        .PresenterMenu => infinitzoom.stage.Stage.menu(std.bytes.of_str(infinitzoom.guide.menu(!(a.face is .Off), a.script_open, a.guide_open)))
+        .PresenterMenu => infinitzoom.stage.Stage.menu(std.bytes.of_str(infinitzoom.guide.menu(!(a.face is .Off), a.script_open, a.guide_open, !(a.tape is .Idle))))
         .ToggleBoards => a.panel = if a.panel is .Boards { Panel.Closed } else { Panel.Boards }
         .OpenBoard(id) => if id != a.board_id { a.open_board(id) } else { a.panel = .Closed }
         .NewBoard => a.new_board()
@@ -2035,7 +2048,13 @@ pub fn App.update(mut a: App, move msg: Msg) needs { std.sys.Fs, infinitzoom.sta
             a.script_open = !a.script_open
             if a.script_open { a.sync_script() } else { infinitzoom.stage.Stage.script_hide() }
         }
-        .ToggleRecordPanel => if a.tape is .Idle { a.panel = if a.panel is .Record { Panel.Closed } else { Panel.Record } } else { infinitzoom.stage.Stage.record_stop() }
+        .ToggleRecordPanel => if !(a.tape is .Idle) {
+            infinitzoom.stage.Stage.record_stop()
+        } else if a.presenting {
+            a.start_recording()
+        } else {
+            a.panel = if a.panel is .Record { Panel.Closed } else { Panel.Record }
+        }
         .ToggleMicrophone => a.microphone = !a.microphone
         .ToggleWholeScreen => a.whole_screen = !a.whole_screen
         .StartRecording => a.start_recording()
