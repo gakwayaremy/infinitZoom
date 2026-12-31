@@ -10,6 +10,21 @@
 #import <pthread.h>
 #import "stage.h"
 #include "shared/term.h"
+#ifdef __x86_64__
+#import <Metal/Metal.h>
+#include <dlfcn.h>
+
+/* Intel Macs with two graphics chips hand out the separate one by default. The board's text and
+   icons never reach it, and it runs hot, so answer with the chip that shares the Mac's memory.
+   This definition is linked ahead of Metal's own, which is how the drawing library picks it up. */
+id<MTLDevice> MTLCreateSystemDefaultDevice(void) {
+    for (id<MTLDevice> device in MTLCopyAllDevices()) {
+        if (device.hasUnifiedMemory && !device.removable) return device;
+    }
+    id<MTLDevice> (*systems)(void) = (id<MTLDevice> (*)(void))dlsym(RTLD_NEXT, "MTLCreateSystemDefaultDevice");
+    return systems ? systems() : nil;
+}
+#endif
 
 extern uint64_t blood_ui_post_event(uint64_t host, uint64_t kind, uint64_t mods, int64_t a, int64_t b);
 

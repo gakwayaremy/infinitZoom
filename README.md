@@ -24,8 +24,8 @@ scripts/make-linux.sh
 You need Docker, and the script works from a Mac too. It puts a `.deb`, an `.rpm` and a `.tar.gz` in `dist/linux`, built for the processor you're on. Add `x86_64` or `arm64` to choose one.
 
 ```
-sudo apt install ./dist/linux/infinitzoom_0.0.6_amd64.deb
-sudo dnf install ./dist/linux/infinitzoom-0.0.6-1.x86_64.rpm
+sudo apt install ./dist/linux/infinitzoom_0.0.7_amd64.deb
+sudo dnf install ./dist/linux/infinitzoom-0.0.7-1.x86_64.rpm
 ```
 
 It needs glibc 2.38, so Ubuntu 24.04, Fedora 39 or anything newer. The archive runs from wherever you unpack it, but you have to install GTK 3, WebKitGTK 4.1 and GStreamer yourself. Recording needs an H.264 encoder: `gstreamer1.0-plugins-ugly` on Ubuntu, `gstreamer1-plugin-openh264` on Fedora. On a Wayland desktop the app runs through XWayland.
