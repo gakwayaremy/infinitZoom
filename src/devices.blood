@@ -1,0 +1,56 @@
+namespace infinitzoom.devices
+
+// Which camera and microphone to use. An empty choice means the system's own.
+@derive(Eq, Show)
+pub struct Device {
+    pub mic: bool
+    pub default: bool
+    pub id: str
+    pub name: str
+}
+
+// What the person picked, kept in devices.json.
+@derive(Eq, Show, std.Json)
+pub struct Chosen {
+    pub camera: str = ""
+    pub microphone: str = ""
+}
+
+pub fn Chosen.id(c: Chosen, mic: bool) -> str { if mic { c.microphone.clone() } else { c.camera.clone() } }
+
+pub fn Chosen.pick(mut c: Chosen, mic: bool, id: str) {
+    if mic { c.microphone = id.clone() } else { c.camera = id.clone() }
+}
+
+// One device a line, as the computer reports them: kind, default, id, name.
+pub fn parse(text: str) -> Vec<Device> {
+    let found: Vec<Device> = []
+    for line in std.text.split(text, "\n") {
+        let parts = std.text.split(line, "\t")
+        if parts.len() < 4 || parts[2].is_empty() { continue }
+        found.push(Device { mic: parts[0] == "m", default: parts[1] == "1", id: parts[2].clone(), name: parts[3].clone() })
+    }
+    found
+}
+
+pub fn count(all: Vec<Device>, mic: bool) -> u64 {
+    let n: u64 = 0
+    for d in all { if d.mic == mic { n += 1 } }
+    n
+}
+
+// The picked device when it is plugged in, and otherwise nothing, which is the default.
+pub fn in_use(all: Vec<Device>, mic: bool, wanted: str) -> str {
+    for d in all { if d.mic == mic && d.id == wanted { return d.id.clone() } }
+    ""
+}
+
+pub fn default_label(all: Vec<Device>, mic: bool) -> str {
+    for d in all { if d.mic == mic && d.default { return "System default (${d.name})" } }
+    "System default"
+}
+
+pub fn label(all: Vec<Device>, mic: bool, wanted: str) -> str {
+    for d in all { if d.mic == mic && d.id == wanted { return d.name.clone() } }
+    default_label(all, mic)
+}

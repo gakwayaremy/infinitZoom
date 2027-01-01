@@ -148,13 +148,26 @@ static char *picture_source(void) {
     return iz_format("ximagesrc use-damage=false show-pointer=true startx=%d starty=%d endx=%d endy=%d", r.x, r.y, r.x + r.width - 1, r.y + r.height - 1);
 }
 
+// The picked microphone while it is plugged in, and otherwise the system's own.
+static char *microphone(void) {
+    char *id = iz_chosen_device(true);
+    // Asking the source itself won't do: it opens happily for a device that has gone.
+    char *source = id && iz_device_plugged(true, id) ? iz_format("pulsesrc device=\"%s\"", id) : strdup("pulsesrc");
+    free(id);
+    return source;
+}
+
 static char *sound_part(void) {
-    static const char *const hear = "pulsesrc device=@DEFAULT_MONITOR@", *const speak = "pulsesrc";
+    static const char *const hear = "pulsesrc device=@DEFAULT_MONITOR@";
+    char *speak = microphone();
     const char *encoder = sound_encoder();
     bool sounds = encoder && can_hear(hear), voice = g.mic && encoder;
     // Sites expect sound, so a broadcast always carries a silent track under the rest.
     bool hush = encoder && live();
-    if (!sounds && !voice && !hush) return strdup("");
+    if (!sounds && !voice && !hush) {
+        free(speak);
+        return strdup("");
+    }
     char *first = sounds ? iz_format("%s ! queue max-size-time=3000000000 ! audioconvert ! audioresample ! mix. ", hear) : strdup("");
     char *second = voice ? iz_format("%s ! queue max-size-time=3000000000 ! audioconvert ! audioresample ! mix. ", speak) : strdup("");
     const char *third = hush ? "audiotestsrc is-live=true wave=silence ! audioconvert ! audioresample ! mix. " : "";
@@ -166,6 +179,7 @@ static char *sound_part(void) {
     free(out);
     free(first);
     free(second);
+    free(speak);
     return all;
 }
 

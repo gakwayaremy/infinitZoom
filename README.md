@@ -35,8 +35,8 @@ scripts/make-linux.sh
 You need Docker, and the script works from a Mac too. It puts a `.deb`, an `.rpm` and a `.tar.gz` in `dist/linux`, built for the processor you're on. Add `x86_64` or `arm64` to choose one.
 
 ```
-sudo apt install ./dist/linux/infinitzoom_0.0.20_amd64.deb
-sudo dnf install ./dist/linux/infinitzoom-0.0.20-1.x86_64.rpm
+sudo apt install ./dist/linux/infinitzoom_0.0.21_amd64.deb
+sudo dnf install ./dist/linux/infinitzoom-0.0.21-1.x86_64.rpm
 ```
 
 It needs glibc 2.38, so Ubuntu 24.04, Fedora 39 or anything newer. The archive runs from wherever you unpack it, but you have to install GTK 3, WebKitGTK 4.1 and GStreamer yourself. Recording needs an H.264 encoder: `gstreamer1.0-plugins-ugly` on Ubuntu, `gstreamer1-plugin-openh264` on Fedora. On a Wayland desktop the app runs through XWayland.
@@ -163,6 +163,8 @@ Right-click the camera for its menu. It has the layouts, eight looks, background
 The script panel is a note for each card. The script panel and the presenter outline stay out of the app's own recordings, but another recorder or a call that shares your whole screen will show them.
 
 To play part of a video, pause at the right moment and use the two arrow buttons in the player to set where the clip starts and ends.
+
+The camera and microphone are your system's default ones. To use others, press R and click the device name under Camera or Microphone. The choice is remembered, and if that device is unplugged the app goes back to the default.
 
 ## Open and close it
 

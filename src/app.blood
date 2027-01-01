@@ -105,6 +105,9 @@ pub enum Msg {
     PresenterMenu
     ToggleRecordPanel
     ToggleMicrophone
+    // The list of cameras (false) or microphones (true), and back.
+    ShowDevices(Option<bool>)
+    PickDevice(u64)
     ToggleWholeScreen
     StartRecording
     StopRecording
@@ -238,6 +241,9 @@ pub struct App {
     pub streaming: bool = false
     pub live_open: bool = false
     pub live: infinitzoom.live.Setup = infinitzoom.live.Setup {}
+    pub devices: Vec<infinitzoom.devices.Device> = []
+    pub chosen: infinitzoom.devices.Chosen = infinitzoom.devices.Chosen {}
+    pub picking: Option<bool> = .None
     pub key_field: ui.TextField = ui.TextField {}
     pub server_field: ui.TextField = ui.TextField {}
     priv cue: Option<Cue> = .None
@@ -470,6 +476,7 @@ pub fn App.start(mut a: App) needs { std.sys.Fs, infinitzoom.stage.Stage } {
     a.agents_allowed = (std.sys.Fs.read_text(a.agents_off_path()) catch { _ => "" }).is_empty()
     a.load_look()
     a.load_live()
+    a.load_devices()
     a.boards = infinitzoom.library.entries(a.root)
     let last = std.sys.Fs.read_text(std.path.join(a.root, "last-opened")) catch { _ => "" }
     let known = false
@@ -834,6 +841,36 @@ pub fn App.save_look(mut a: App) needs { std.sys.Fs } {
 
 priv const CARD_HOLD_NS: u64 = 4_000_000_000
 priv const CLIP_WAIT_NS: u64 = 10_000_000_000
+
+priv fn App.devices_path(a: App) -> str { std.path.join(a.root, "devices.json") }
+
+priv fn App.load_devices(mut a: App) needs { std.sys.Fs, infinitzoom.stage.Stage } {
+    let text = std.sys.Fs.read_text(a.devices_path()) catch { _ => "" }
+    a.chosen = std.json.decode<infinitzoom.devices.Chosen>(text) ?? infinitzoom.devices.Chosen {}
+    infinitzoom.stage.Stage.use_device(0, std.bytes.of_str(a.chosen.camera))
+    infinitzoom.stage.Stage.use_device(1, std.bytes.of_str(a.chosen.microphone))
+}
+
+priv fn App.find_devices(mut a: App) needs { infinitzoom.stage.Stage } {
+    a.devices = infinitzoom.devices.parse(infinitzoom.stage.devices())
+}
+
+// Row 0 is the system's default; the rest follow the order found.
+priv fn App.pick_device(mut a: App, row: u64) needs { std.sys.Fs, infinitzoom.stage.Stage } {
+    if a.picking is .Some(mic) {
+        let id = ""
+        let n: u64 = 0
+        for d in a.devices {
+            if d.mic != mic { continue }
+            n += 1
+            if n == row { id = d.id.clone() }
+        }
+        a.chosen.pick(mic, id)
+        infinitzoom.stage.Stage.use_device(if mic { 1 } else { 0 }, std.bytes.of_str(id))
+        std.sys.write_text(a.devices_path(), std.json.encode(a.chosen)) ?? ()
+        a.picking = .None
+    }
+}
 
 priv fn App.live_path(a: App) -> str { std.path.join(a.root, "live.json") }
 
@@ -2202,7 +2239,15 @@ pub fn App.update(mut a: App, move msg: Msg) needs { std.sys.Fs, infinitzoom.sta
         }
         .Pick(mark) => a.pick(mark)
         .ClearInk => { let _ = infinitzoom.stage.Stage.ink_clear() }
-        .ToggleFace => a.show_face(if a.face is .Off { a.look.home } else { infinitzoom.face.Shape.Off })
+        .ToggleFace => {
+            a.show_face(if a.face is .Off { a.look.home } else { infinitzoom.face.Shape.Off })
+            a.find_devices()
+        }
+        .ShowDevices(which) => {
+            a.find_devices()
+            a.picking = which
+        }
+        .PickDevice(row) => a.pick_device(row)
         .NextFace => a.show_face(if a.face is .Off { a.look.home } else { a.face.next() })
         .Face(order) => a.direct_face(order)
         .Create(choice) => a.create(choice)
@@ -2221,6 +2266,8 @@ pub fn App.update(mut a: App, move msg: Msg) needs { std.sys.Fs, infinitzoom.sta
             a.start_recording()
         } else {
             a.live_open = false
+            a.picking = .None
+            a.find_devices()
             a.panel = if a.panel is .Record { Panel.Closed } else { Panel.Record }
         }
         .ToggleMicrophone => a.microphone = !a.microphone

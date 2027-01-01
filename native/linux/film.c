@@ -202,6 +202,114 @@ void iz_video_close(uint64_t item) {
 }
 
 static GstElement *g_camera;
+static char *g_chosen[2];  // camera, microphone; NULL is the system's own
+
+char *iz_chosen_device(bool mic) {
+    pthread_mutex_lock(&g_lock);
+    char *id = g_chosen[mic] ? strdup(g_chosen[mic]) : NULL;
+    pthread_mutex_unlock(&g_lock);
+    return id;
+}
+
+// What a device is called for as long as it stays the same device.
+static char *device_id(GstDevice *device, bool mic) {
+    char *id = NULL;
+    if (mic) {
+        GstElement *ear = gst_device_create_element(device, NULL);
+        if (ear) {
+            if (g_object_class_find_property(G_OBJECT_GET_CLASS(ear), "device")) g_object_get(ear, "device", &id, NULL);
+            gst_object_unref(ear);
+        }
+    }
+    GstStructure *about = gst_device_get_properties(device);
+    static const char *const names[] = {"node.name", "api.v4l2.path", "device.path"};
+    for (int i = 0; !id && about && i < 3; i++) id = g_strdup(gst_structure_get_string(about, names[i]));
+    if (about) gst_structure_free(about);
+    return id ? id : gst_device_get_display_name(device);
+}
+
+// Left running from launch: it follows what is plugged in, and it only learns which
+// device is the default a moment after it starts.
+static GstDeviceMonitor *g_monitor[2];
+
+static void watch_devices(bool mic) {
+    pthread_mutex_lock(&g_lock);
+    if (!g_monitor[mic]) {
+        GstDeviceMonitor *monitor = gst_device_monitor_new();
+        gst_device_monitor_add_filter(monitor, mic ? "Audio/Source" : "Video/Source", NULL);
+        GstBus *bus = gst_device_monitor_get_bus(monitor);
+        gst_bus_set_flushing(bus, TRUE);  // Nobody reads the news; the list is asked for.
+        gst_object_unref(bus);
+        if (gst_device_monitor_start(monitor)) g_monitor[mic] = monitor;
+        else gst_object_unref(monitor);
+    }
+    pthread_mutex_unlock(&g_lock);
+}
+
+static GList *devices_of(bool mic) {
+    watch_devices(mic);
+    return g_monitor[mic] ? gst_device_monitor_get_devices(g_monitor[mic]) : NULL;
+}
+
+uint64_t iz_devices(uint8_t *out, size_t cap) {
+    GString *list = g_string_new(NULL);
+    for (int mic = 0; mic < 2; mic++) {
+        GList *all = devices_of(mic);
+        GHashTable *seen = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+        for (GList *at = all; at; at = at->next) {
+            GstStructure *about = gst_device_get_properties(at->data);
+            // A monitor is what the speakers play, not a microphone.
+            bool echo = about && g_strcmp0(gst_structure_get_string(about, "device.class"), "monitor") == 0;
+            gboolean usual = FALSE;
+            if (about) gst_structure_get_boolean(about, "is-default", &usual);
+            if (about) gst_structure_free(about);
+            char *name = gst_device_get_display_name(at->data);
+            g_strdelimit(name, "\t\r\n", ' ');
+            // PipeWire and the older driver can both offer the same camera.
+            if (echo || !g_hash_table_add(seen, g_strdup(name))) {
+                g_free(name);
+                continue;
+            }
+            char *id = device_id(at->data, mic);
+            if (!strpbrk(id, "\t\r\n\"\\")) g_string_append_printf(list, "%s\t%d\t%s\t%s\n", mic ? "m" : "c", usual ? 1 : 0, id, name);
+            g_free(id);
+            g_free(name);
+        }
+        g_hash_table_destroy(seen);
+        g_list_free_full(all, gst_object_unref);
+    }
+    uint64_t len = iz_hand_over(list->str, out, cap);
+    g_string_free(list, TRUE);
+    return len;
+}
+
+bool iz_device_plugged(bool mic, const char *wanted) {
+    GList *all = devices_of(mic);
+    bool here = false;
+    for (GList *at = all; at && !here; at = at->next) {
+        char *id = device_id(at->data, mic);
+        here = strcmp(id, wanted) == 0;
+        g_free(id);
+    }
+    g_list_free_full(all, gst_object_unref);
+    return here;
+}
+
+// A source for the picked camera, or NULL when none is picked or it has been unplugged.
+static GstElement *picked_camera(void) {
+    char *wanted = iz_chosen_device(false);
+    if (!wanted) return NULL;
+    GList *all = devices_of(false);
+    GstElement *source = NULL;
+    for (GList *at = all; at && !source; at = at->next) {
+        char *id = device_id(at->data, false);
+        if (strcmp(id, wanted) == 0) source = gst_device_create_element(at->data, NULL);
+        g_free(id);
+    }
+    g_list_free_full(all, gst_object_unref);
+    free(wanted);
+    return source;
+}
 
 static GstFlowReturn camera_frame(GstAppSink *sink, gpointer data) {
     (void)data;
@@ -241,9 +349,22 @@ static void open_camera(IZAsk *with) {
     }
     if (g_camera) return;
     const char *chosen = g_getenv("INFINITZOOM_CAMERA");
-    char *line = iz_format("%s ! decodebin ! videoconvertscale ! videorate drop-only=true ! video/x-raw,format=BGRx,framerate=(fraction)[1/1,30/1] ! appsink name=out max-buffers=1 drop=true sync=false", chosen ? chosen : "autovideosrc");
-    g_camera = gst_parse_launch(line, NULL);
-    free(line);
+    const char *rest = "decodebin ! videoconvertscale ! videorate drop-only=true ! video/x-raw,format=BGRx,framerate=(fraction)[1/1,30/1] ! appsink name=out max-buffers=1 drop=true sync=false";
+    GstElement *source = chosen ? NULL : picked_camera();
+    if (source) {
+        GstElement *tail = gst_parse_bin_from_description(rest, TRUE, NULL);
+        g_camera = gst_pipeline_new(NULL);
+        gst_bin_add(GST_BIN(g_camera), source);
+        if (tail) gst_bin_add(GST_BIN(g_camera), tail);
+        if (!tail || !gst_element_link(source, tail)) {
+            gst_object_unref(g_camera);
+            g_camera = NULL;
+        }
+    } else {
+        char *line = iz_format("%s ! %s", chosen ? chosen : "autovideosrc", rest);
+        g_camera = gst_parse_launch(line, NULL);
+        free(line);
+    }
     if (!g_camera) {
         iz_emit_at(IZ_CAMERA_REFUSED, 0, 0, 0, 0, "The camera needs GStreamer's \"good\" plugins. Install them, then turn the camera on again.");
         return;
@@ -256,6 +377,24 @@ static void open_camera(IZAsk *with) {
     gst_bus_add_watch(bus, hear_camera, NULL);
     gst_object_unref(bus);
     gst_element_set_state(g_camera, GST_STATE_PLAYING);
+}
+
+static void reopen_camera(IZAsk *with) {
+    (void)with;
+    if (!g_camera) return;
+    close_camera();
+    open_camera(&(IZAsk){.flag = CAMERA_OFF + 1});
+}
+
+void iz_use_device(uint64_t mic, const uint8_t *id, size_t len) {
+    char *picked = len ? iz_text(id, len) : NULL;
+    watch_devices(mic != 0);
+    pthread_mutex_lock(&g_lock);
+    bool same = g_strcmp0(g_chosen[mic != 0], picked) == 0;
+    free(g_chosen[mic != 0]);
+    g_chosen[mic != 0] = picked;
+    pthread_mutex_unlock(&g_lock);
+    if (!mic && !same) iz_ask(reopen_camera, (IZAsk){0});
 }
 
 void iz_camera_wanted(uint64_t layout) { iz_ask(open_camera, (IZAsk){.flag = layout}); }

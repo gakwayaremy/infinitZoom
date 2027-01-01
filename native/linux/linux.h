@@ -51,3 +51,5 @@ const char *iz_session_wayland_name(void);
 GstElement *iz_player_new(const char *limits, GstElement **sink);
 bool iz_has_element(const char *name);
 void iz_runs_close(void);
+
+bool iz_device_plugged(bool mic, const char *id);

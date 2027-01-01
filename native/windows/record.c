@@ -172,7 +172,19 @@ static HRESULT open_ear(Ear *ear, EDataFlow flow) {
     WAVEFORMATEX shape = {.wFormatTag = WAVE_FORMAT_IEEE_FLOAT, .nChannels = CHANNELS, .nSamplesPerSec = SAMPLE_RATE, .nAvgBytesPerSec = SAMPLE_RATE * CHANNELS * 4, .nBlockAlign = CHANNELS * 4, .wBitsPerSample = 32};
     DWORD flags = AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY | (flow == eRender ? AUDCLNT_STREAMFLAGS_LOOPBACK : 0u);
     HRESULT got = CoCreateInstance(&IZ_SOUND_DEVICES, NULL, CLSCTX_INPROC_SERVER, &IZ_SOUND_DEVICES_FACE, (void **)&all);
-    if (SUCCEEDED(got)) got = IMMDeviceEnumerator_GetDefaultAudioEndpoint(all, flow, eConsole, &device);
+    // The picked microphone; anything else, or one that has gone, is the system's own.
+    char *wanted = flow == eCapture ? iz_chosen_device(true) : NULL;
+    if (SUCCEEDED(got) && wanted) {
+        wchar_t *id = iz_wide(wanted);
+        DWORD state = 0;
+        if (SUCCEEDED(IMMDeviceEnumerator_GetDevice(all, id, &device)) && (FAILED(IMMDevice_GetState(device, &state)) || state != DEVICE_STATE_ACTIVE)) {
+            IMMDevice_Release(device);
+            device = NULL;
+        }
+        free(id);
+    }
+    free(wanted);
+    if (SUCCEEDED(got) && !device) got = IMMDeviceEnumerator_GetDefaultAudioEndpoint(all, flow, eConsole, &device);
     if (SUCCEEDED(got)) got = IMMDevice_Activate(device, &IZ_SOUND_CLIENT, CLSCTX_ALL, NULL, (void **)&ear->client);
     if (SUCCEEDED(got)) got = IAudioClient_Initialize(ear->client, AUDCLNT_SHAREMODE_SHARED, flags, 2 * TICKS, 0, &shape, NULL);
     if (SUCCEEDED(got)) got = IAudioClient_GetService(ear->client, &IZ_SOUND_CAPTURE, (void **)&ear->capture);

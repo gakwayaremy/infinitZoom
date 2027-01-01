@@ -59,7 +59,7 @@ pub fn draw(a: infinitzoom.app.App, mut v: ui.View<infinitzoom.app.Msg>) {
         draw_status(a, mut v)
         draw_title(a, mut v)
         if a.panel is .Record { draw_record(a, mut v) }
-        if a.board.items.is_empty() && !covered { draw_welcome(a, mut v) }
+        if a.board.items.is_empty() && !covered && !(a.panel is .Record) { draw_welcome(a, mut v) }
         if !covered && a.panel is .Closed && a.tape is .Idle && a.question is .None { draw_item_bar(a, mut v) }
         if a.panel is .Address { draw_address(a, mut v) }
         if a.panel is .Boards { draw_boards(a, mut v) }
@@ -273,18 +273,57 @@ priv fn choice(mut v: ui.View<infinitzoom.app.Msg>, key: str, label: str, note: 
     v.on_click(move msg)
 }
 
+// The device in use, under its switch. Clicking it lists the others.
+priv fn device_row(a: infinitzoom.app.App, mut v: ui.View<infinitzoom.app.Msg>, mic: bool) {
+    if infinitzoom.devices.count(a.devices, mic) == 0 { return }
+    let row = v.style(ui.Style { radius: 9.0, pad: ui.Insets { left: 35.0, top: 2.0, right: 8.0, bottom: 2.0 }, hover_bg: .Some(infinitzoom.look.faded(0xFFFFFFu32, 0.02)) })
+    let words = v.style(infinitzoom.look.words(12.5, infinitzoom.look.FACE_STRONG, infinitzoom.look.MARK))
+    v.row(if mic { "mic-device" } else { "camera-device" }, ui.Box { w: .Fill, h: fixed(28.0), align: .Center, gap: 6.0, style: row }) { mut v =>
+        v.text("name", shortened(infinitzoom.devices.label(a.devices, mic, a.chosen.id(mic)), 280.0), words)
+        symbol(mut v, "open", "chevron.right", 11.0, infinitzoom.look.MARK)
+    }
+    v.on_click(.ShowDevices(.Some(mic)))
+}
+
+priv fn draw_devices(a: infinitzoom.app.App, mut v: ui.View<infinitzoom.app.Msg>, head: ui.StyleId, mic: bool) {
+    v.text("title", if mic { "Microphone" } else { "Camera" }, head)
+    let used = infinitzoom.devices.in_use(a.devices, mic, a.chosen.id(mic))
+    device_option(mut v, 0, shortened(infinitzoom.devices.default_label(a.devices, mic), 290.0), used.is_empty())
+    let n: u64 = 0
+    for d in a.devices {
+        if d.mic != mic { continue }
+        n += 1
+        device_option(mut v, n, shortened(d.name.clone(), 290.0), used == d.id)
+    }
+    v.row("acts", ui.Box { w: .Fill, h: .Hug }) { mut v => tool(mut v, "back", "", "Back", false, .ShowDevices(.None)) }
+}
+
+priv fn device_option(mut v: ui.View<infinitzoom.app.Msg>, n: u64, label: str, on: bool) {
+    let row = v.style(ui.Style { radius: 9.0, pad: ui.Insets.xy(8.0, 7.0), hover_bg: .Some(infinitzoom.look.faded(0xFFFFFFu32, 0.02)) })
+    let name = v.style(infinitzoom.look.words(13.5, infinitzoom.look.FACE_STRONG, infinitzoom.look.INK))
+    v.row_ix(n, ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 10.0, style: row }) { mut v =>
+        symbol(mut v, "tick", if on { "checkmark.circle.fill" } else { "circle" }, 17.0, if on { infinitzoom.look.MARK } else { infinitzoom.look.MUTED })
+        v.text("name", label, name)
+    }
+    v.on_click(.PickDevice(n))
+}
+
 priv fn draw_record(a: infinitzoom.app.App, mut v: ui.View<infinitzoom.app.Msg>) {
     let place = v.style(layer(a, left_edge(a), 0.0))
     let box = v.style(ui.Style { pad: ui.Insets.all(12.0), ..infinitzoom.look.panel(14.0) })
     let head = v.style(ui.Style { pad: ui.Insets.xy(8.0, 2.0), ..infinitzoom.look.words(20.0, infinitzoom.look.FACE_HEAD, infinitzoom.look.INK) })
     v.col("record-place", ui.Box { w: fixed(open_width(a)), h: fixed(a.window_h.to_f32() - 64.0), justify: .End, align: .Center, style: place }) { mut v =>
         v.col("record-box", ui.Box { w: fixed(360.0), h: .Hug, gap: 4.0, style: box }) { mut v =>
-            if a.live_open {
+            if a.picking is .Some(mic) {
+                draw_devices(a, mut v, head, mic)
+            } else if a.live_open {
                 draw_live(a, mut v, head)
             } else {
                 v.text("title", "Record this board", head)
                 choice(mut v, "camera", "Camera", "Drag it. Right-click for shapes and looks.", !(a.face is .Off), .ToggleFace)
+                if !(a.face is .Off) { device_row(a, mut v, false) }
                 choice(mut v, "mic", "Microphone", "Record your voice with the video.", a.microphone, .ToggleMicrophone)
+                if a.microphone { device_row(a, mut v, true) }
                 if a.microphone && infinitzoom.host.hears_speech(infinitzoom.host.os()) { choice(mut v, "captions", "Captions", "Write a caption file from your voice, on this Mac.", a.captions_on, .ToggleCaptions) }
                 choice(mut v, "whole", "Include other apps", "Record the whole screen, not only this board.", a.whole_screen, .ToggleWholeScreen)
                 choice(mut v, "opener", "Opener", "Start on a title card. Edit it like any card.", a.board.bookend(false) is .Some(_), .ToggleOpener)

@@ -154,6 +154,8 @@ void iz_camera_drag(double dx, double dy);
 
 void iz_overlay_changed(void);
 void iz_camera_wanted(uint64_t layout);
+// The picked camera or microphone, to be freed; NULL means the system's own.
+char *iz_chosen_device(bool mic);
 
 typedef struct {
     char *file;

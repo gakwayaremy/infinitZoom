@@ -1,0 +1,30 @@
+namespace infinitzoom.devices_tests
+
+priv const LIST: str = "c\t0\tcam-1\tBuilt-in Camera\nm\t1\tmic-1\tBuilt-in Microphone\nm\t0\tmic-2\tUSB Mic\n\nbroken line\n"
+
+test "a device list is read and counted" {
+    let all = infinitzoom.devices.parse(LIST)
+    assert all.len() == 3
+    assert infinitzoom.devices.count(all, true) == 2
+    assert infinitzoom.devices.count(all, false) == 1
+}
+
+test "nothing picked means the default" {
+    let all = infinitzoom.devices.parse(LIST)
+    assert infinitzoom.devices.in_use(all, true, "") == ""
+    assert infinitzoom.devices.label(all, true, "") == "System default (Built-in Microphone)"
+    assert infinitzoom.devices.label(all, false, "") == "System default"
+}
+
+test "a picked device is used while it is plugged in" {
+    let all = infinitzoom.devices.parse(LIST)
+    assert infinitzoom.devices.in_use(all, true, "mic-2") == "mic-2"
+    assert infinitzoom.devices.label(all, true, "mic-2") == "USB Mic"
+    assert infinitzoom.devices.in_use(all, true, "gone") == ""
+    assert infinitzoom.devices.label(all, true, "gone") == "System default (Built-in Microphone)"
+}
+
+test "a camera is never taken for a microphone" {
+    let all = infinitzoom.devices.parse(LIST)
+    assert infinitzoom.devices.in_use(all, true, "cam-1") == ""
+}

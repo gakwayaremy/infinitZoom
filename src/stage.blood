@@ -44,6 +44,8 @@ pub extern service Stage {
     fn ink_view(x: f64, y: f64, zoom: f64) = "iz_ink_view"
     fn ink_clear() -> u64 = "iz_ink_clear"
     fn camera(layout: u64) = "iz_camera"
+    fn devices(mut out: [u8]) -> u64 = "iz_devices"
+    fn use_device(mic: u64, id: [u8]) = "iz_use_device"
     fn camera_look(numbers: [f64]) = "iz_camera_look"
     fn menu(rows: [u8]) = "iz_menu"
     fn controls_show(rows: [u8]) = "iz_controls_show"
@@ -192,6 +194,13 @@ pub fn font_folder() -> str needs { Stage } {
 pub fn recording_path(name: str) -> str needs { Stage } {
     let bytes = Vec.filled<u8>(4096, 0u8)
     let size = Stage.recording_path(std.bytes.of_str(name), mut bytes)
+    bytes.truncate(size)
+    std.text.from_utf8(bytes) ?? ""
+}
+
+pub fn devices() -> str needs { Stage } {
+    let bytes = Vec.filled<u8>(16384, 0u8)
+    let size = Stage.devices(mut bytes)
     bytes.truncate(size)
     std.text.from_utf8(bytes) ?? ""
 }

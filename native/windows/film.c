@@ -4,7 +4,10 @@
 #include <mfidl.h>
 #include <mfmediaengine.h>
 #include <mfreadwrite.h>
+#include <mmdeviceapi.h>
+#include <propsys.h>
 #include <wincodec.h>
+#include <stdio.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -423,6 +426,102 @@ void iz_video_close(uint64_t item) {
 static volatile LONG g_camera_turn;
 static bool g_camera_on;
 
+extern const GUID IZ_SOUND_DEVICES, IZ_SOUND_DEVICES_FACE, IZ_PROPERTIES;
+
+static SRWLOCK g_choosing = SRWLOCK_INIT;
+static char *g_chosen[2];  // camera, microphone; NULL is the system's own
+
+char *iz_chosen_device(bool mic) {
+    AcquireSRWLockShared(&g_choosing);
+    char *id = g_chosen[mic] ? strdup(g_chosen[mic]) : NULL;
+    ReleaseSRWLockShared(&g_choosing);
+    return id;
+}
+
+static void add_device(char *list, size_t room, bool mic, bool usual, const wchar_t *id, const wchar_t *name) {
+    char *key = iz_narrow(id), *shown = iz_narrow(name);
+    for (char *c = shown; *c; c++)
+        if (*c == '\t' || *c == '\r' || *c == '\n') *c = ' ';
+    size_t used = strlen(list);
+    int wrote = snprintf(list + used, room - used, "%s\t%d\t%s\t%s\n", mic ? "m" : "c", usual, key, shown);
+    if (wrote < 0 || (size_t)wrote >= room - used) list[used] = 0;
+    free(key);
+    free(shown);
+}
+
+static UINT32 cameras(IMFActivate ***found) {
+    IMFAttributes *kind = NULL;
+    UINT32 count = 0;
+    *found = NULL;
+    MFCreateAttributes(&kind, 1);
+    IMFAttributes_SetGUID(kind, &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE, &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID);
+    MFEnumDeviceSources(kind, found, &count);
+    IMFAttributes_Release(kind);
+    return count;
+}
+
+static wchar_t *camera_text(IMFActivate *camera, const GUID *which) {
+    wchar_t *text = NULL;
+    UINT32 len = 0;
+    return SUCCEEDED(IMFActivate_GetAllocatedString(camera, which, &text, &len)) ? text : NULL;
+}
+
+static void list_cameras(char *list, size_t room) {
+    if (!iz_media_ready()) return;
+    IMFActivate **found;
+    UINT32 count = cameras(&found);
+    for (UINT32 i = 0; i < count; i++) {
+        wchar_t *id = camera_text(found[i], &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK);
+        wchar_t *name = camera_text(found[i], &MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME);
+        // With nothing picked the first camera is the one that opens.
+        if (id && name) add_device(list, room, false, i == 0, id, name);
+        CoTaskMemFree(id);
+        CoTaskMemFree(name);
+        IMFActivate_Release(found[i]);
+    }
+    CoTaskMemFree(found);
+}
+
+static void list_microphones(char *list, size_t room) {
+    static const PROPERTYKEY friendly = {{0xA45C254E, 0xDF1C, 0x4EFD, {0x80, 0x20, 0x67, 0xD1, 0x46, 0xA8, 0x50, 0xE0}}, 14};
+    IMMDeviceEnumerator *all = NULL;
+    IMMDeviceCollection *here = NULL;
+    IMMDevice *usual = NULL;
+    wchar_t *usual_id = NULL;
+    UINT count = 0;
+    if (FAILED(CoCreateInstance(&IZ_SOUND_DEVICES, NULL, CLSCTX_INPROC_SERVER, &IZ_SOUND_DEVICES_FACE, (void **)&all))) return;
+    if (SUCCEEDED(IMMDeviceEnumerator_GetDefaultAudioEndpoint(all, eCapture, eConsole, &usual))) IMMDevice_GetId(usual, &usual_id);
+    if (SUCCEEDED(IMMDeviceEnumerator_EnumAudioEndpoints(all, eCapture, DEVICE_STATE_ACTIVE, &here))) IMMDeviceCollection_GetCount(here, &count);
+    for (UINT i = 0; i < count; i++) {
+        IMMDevice *device = NULL;
+        IPropertyStore *about = NULL;
+        wchar_t *id = NULL;
+        PROPVARIANT name;
+        PropVariantInit(&name);
+        if (FAILED(IMMDeviceCollection_Item(here, i, &device))) continue;
+        IMMDevice_GetId(device, &id);
+        if (SUCCEEDED(IMMDevice_OpenPropertyStore(device, STGM_READ, &about))) IPropertyStore_GetValue(about, &friendly, &name);
+        if (id && name.vt == VT_LPWSTR) add_device(list, room, true, usual_id && wcscmp(id, usual_id) == 0, id, name.pwszVal);
+        PropVariantClear(&name);
+        CoTaskMemFree(id);
+        if (about) IPropertyStore_Release(about);
+        IMMDevice_Release(device);
+    }
+    CoTaskMemFree(usual_id);
+    if (usual) IMMDevice_Release(usual);
+    if (here) IMMDeviceCollection_Release(here);
+    IMMDeviceEnumerator_Release(all);
+}
+
+uint64_t iz_devices(uint8_t *out, size_t cap) {
+    char list[16384] = "";
+    HRESULT com = CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    list_cameras(list, sizeof list);
+    list_microphones(list, sizeof list);
+    if (SUCCEEDED(com)) CoUninitialize();
+    return iz_hand_over(list, out, cap);
+}
+
 static double score_of(IMFMediaType *type) {
     Shape shape = shape_of(type);
     UINT64 rate = 0;
@@ -448,10 +547,19 @@ static bool open_camera(IMFSourceReader **reader, const char **problem) {
     IMFAttributes_SetGUID(kind, &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE, &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID);
     MFEnumDeviceSources(kind, &found, &count);
     IMFAttributes_Release(kind);
-    for (UINT32 i = 0; i < count; i++) {
-        if (!source) opened = IMFActivate_ActivateObject(found[i], &IID_IMFMediaSource, (void **)&source);
-        IMFActivate_Release(found[i]);
+    // The picked camera first; if it has gone, whichever comes first.
+    char *wanted = iz_chosen_device(false);
+    UINT32 first = 0;
+    for (UINT32 i = 0; wanted && i < count; i++) {
+        wchar_t *id = camera_text(found[i], &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK);
+        char *key = id ? iz_narrow(id) : NULL;
+        if (key && strcmp(key, wanted) == 0) first = i;
+        free(key);
+        CoTaskMemFree(id);
     }
+    free(wanted);
+    if (count) opened = IMFActivate_ActivateObject(found[first], &IID_IMFMediaSource, (void **)&source);
+    for (UINT32 i = 0; i < count; i++) IMFActivate_Release(found[i]);
     CoTaskMemFree(found);
     if (!count) return false;
     if (opened == E_ACCESSDENIED) *problem = "Camera access is off. Turn it on in Windows Settings, Privacy & security, Camera.";
@@ -525,4 +633,15 @@ void iz_camera_wanted(uint64_t layout) {
     LONG turn = InterlockedIncrement(&g_camera_turn);
     if (on) iz_in_background(watch_camera, (void *)(intptr_t)turn);
     else iz_camera_forget_frame();
+}
+
+void iz_use_device(uint64_t mic, const uint8_t *id, size_t len) {
+    char *picked = len ? iz_text(id, len) : NULL;
+    AcquireSRWLockExclusive(&g_choosing);
+    char *old = g_chosen[mic != 0];
+    bool same = old == picked || (old && picked && strcmp(old, picked) == 0);
+    g_chosen[mic != 0] = picked;
+    ReleaseSRWLockExclusive(&g_choosing);
+    free(old);
+    if (!mic && !same && g_camera_on) iz_in_background(watch_camera, (void *)(intptr_t)InterlockedIncrement(&g_camera_turn));
 }

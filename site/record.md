@@ -7,6 +7,10 @@ Press R or click **Record**. Choose your camera, microphone and whether to inclu
 
 Recordings are MP4 files in `Movies/infinitZoom` on a Mac, or `Videos/infinitZoom` on Linux and Windows.
 
+## Pick a camera and microphone
+
+Both start on your system's default. With Camera or Microphone switched on, the device in use is named under it. Click the name to pick another. The choice is remembered, and if that device is unplugged the app goes back to the default.
+
 ## While you record
 
 ![What you see while recording](media/presenting.png)

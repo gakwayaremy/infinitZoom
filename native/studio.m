@@ -258,6 +258,48 @@ static NSRect camera_room(uint64_t layout);
 static NSRect upright(NSRect r);
 static void remember_spot(void);
 
+// What the person picked; nil means the system's own.
+static NSString *g_camera_id, *g_mic_id;
+
+static NSArray<AVCaptureDevice *> *devices_of(BOOL mic) {
+    NSArray<AVCaptureDeviceType> *kinds;
+    if (mic) {
+        kinds = @[ AVCaptureDeviceTypeMicrophone ];
+    } else {
+        NSMutableArray *all = [NSMutableArray arrayWithObjects:AVCaptureDeviceTypeBuiltInWideAngleCamera, AVCaptureDeviceTypeExternal,
+                                                               AVCaptureDeviceTypeContinuityCamera, AVCaptureDeviceTypeDeskViewCamera, nil];
+        kinds = all;
+    }
+    return [AVCaptureDeviceDiscoverySession discoverySessionWithDeviceTypes:kinds
+                                                                  mediaType:mic ? AVMediaTypeAudio : AVMediaTypeVideo
+                                                                   position:AVCaptureDevicePositionUnspecified]
+        .devices;
+}
+
+// The picked device if it is still plugged in, and otherwise the system's own.
+static AVCaptureDevice *device_to_use(BOOL mic) {
+    NSString *wanted = mic ? g_mic_id : g_camera_id;
+    for (AVCaptureDevice *d in wanted ? devices_of(mic) : @[]) {
+        if ([d.uniqueID isEqualToString:wanted]) return d;
+    }
+    return [AVCaptureDevice defaultDeviceWithMediaType:mic ? AVMediaTypeAudio : AVMediaTypeVideo];
+}
+
+uint64_t iz_devices(uint8_t *out, size_t cap) {
+    NSMutableString *list = [NSMutableString new];
+    for (int mic = 0; mic < 2; mic++) {
+        NSString *usual = [AVCaptureDevice defaultDeviceWithMediaType:mic ? AVMediaTypeAudio : AVMediaTypeVideo].uniqueID;
+        for (AVCaptureDevice *d in devices_of(mic)) {
+            NSString *name = [[d.localizedName componentsSeparatedByCharactersInSet:NSCharacterSet.controlCharacterSet] componentsJoinedByString:@" "];
+            [list appendFormat:@"%s\t%d\t%@\t%@\n", mic ? "m" : "c", [d.uniqueID isEqualToString:usual], d.uniqueID, name];
+        }
+    }
+    NSData *bytes = [list dataUsingEncoding:NSUTF8StringEncoding];
+    if (bytes.length > cap) return 0;
+    memcpy(out, bytes.bytes, bytes.length);
+    return bytes.length;
+}
+
 @implementation IZCamera
 - (instancetype)initWithFrame:(NSRect)frame {
     self = [super initWithFrame:frame];
@@ -279,7 +321,7 @@ static void remember_spot(void);
     return self;
 }
 - (void)begin {
-    AVCaptureDevice *device = [AVCaptureDevice defaultDeviceWithMediaType:AVMediaTypeVideo];
+    AVCaptureDevice *device = device_to_use(NO);
     AVCaptureDeviceInput *input = device ? [AVCaptureDeviceInput deviceInputWithDevice:device error:nil] : nil;
     if (!input) {
         iz_emit_at(IZ_CAMERA_REFUSED, 0, 0, 0, 0, @"No camera was found. Connect one, then turn the camera on again.");
@@ -528,6 +570,19 @@ void iz_camera(uint64_t layout) {
                                      }
                                  });
                              }];
+}
+
+void iz_use_device(uint64_t mic, const uint8_t *id, size_t len) {
+    NSString *picked = len ? iz_text(id, len) : nil;
+    if (mic) {
+        g_mic_id = picked;
+        return;
+    }
+    if (picked == g_camera_id || [picked isEqualToString:g_camera_id]) return;
+    g_camera_id = picked;
+    if (!g_camera) return;
+    [g_camera end];
+    [g_camera begin];
 }
 
 void iz_camera_look(const double *numbers, size_t count) {
@@ -839,6 +894,7 @@ static NSPanel *g_script_panel;
     setup.capturesAudio = YES;
     setup.excludesCurrentProcessAudio = NO;
     setup.captureMicrophone = self.mic;
+    if (self.mic) setup.microphoneCaptureDeviceID = device_to_use(YES).uniqueID;
     setup.ignoreShadowsSingleWindow = YES;
     setup.queueDepth = 6;
     if (self.url) {
