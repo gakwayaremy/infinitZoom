@@ -1,6 +1,6 @@
 namespace infinitzoom.wire
 
-priv const VERSION: str = "0.0.19"
+priv const VERSION: str = "0.0.20"
 priv const PROTOCOLS: [str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
 
 @derive(std.Json)

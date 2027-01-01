@@ -196,14 +196,14 @@ priv fn draw_status(a: infinitzoom.app.App, mut v: ui.View<infinitzoom.app.Msg>)
     let needed = v.style(infinitzoom.look.words(12.5, infinitzoom.look.FACE_STRONG, infinitzoom.look.MARK))
     let trouble = v.style(infinitzoom.look.words(12.5, infinitzoom.look.FACE_STRONG, infinitzoom.look.DANGER))
     let wide = free_width(a)
-    let length = infinitzoom.lesson.length(a.board)
-    let missing = infinitzoom.lesson.still_needed(a.board)
+    let length = infinitzoom.outline.length(a.board)
+    let missing = infinitzoom.outline.still_needed(a.board)
     v.col("status-place", ui.Box { w: fixed(wide), h: fixed(a.window_h.to_f32()), justify: .End, style: place }) { mut v =>
         v.rect("status-edge", ui.Box { w: fixed(wide), h: fixed(1.0), style: edge })
         v.row("status", ui.Box { w: fixed(wide), h: fixed(tall - 1.0), align: .Center, justify: .SpaceBetween, style: bar }) { mut v =>
-            v.row("lesson", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 14.0 }) { mut v =>
+            v.row("summary", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 14.0 }) { mut v =>
                 small_tool(mut v, "agent", "text.bubble", if a.ask.running is .Some(_) { "Working..." } else { "Ask" }, "Ask ${infinitzoom.ask.AGENT} (A)", lit(a.ask.open || a.ask.running is .Some(_)), if a.ask.open { infinitzoom.app.Msg.CloseAsk } else { infinitzoom.app.Msg.Ask })
-                v.text("count", infinitzoom.lesson.counted(a.board, a.selected), plain)
+                v.text("count", infinitzoom.outline.counted(a.board, a.selected), plain)
                 if !length.is_empty() { v.text("length", length, plain) }
                 if missing > 0 { v.text("missing", "$missing to add", needed) }
             }
@@ -506,7 +506,7 @@ priv fn name_field(mut v: ui.View<infinitzoom.app.Msg>, f: ui.TextField, style: 
 priv fn outline_row(a: infinitzoom.app.App, i: u64, mut v: ui.View<infinitzoom.app.Msg>) {
     let item = a.board.items[i]
     let chosen = a.selected == .Some(item.id)
-    let inside: f32 = if infinitzoom.lesson.section_of(a.board, item.id) is .Some(_) { 14.0 } else { 0.0 }
+    let inside: f32 = if infinitzoom.outline.section_of(a.board, item.id) is .Some(_) { 14.0 } else { 0.0 }
     let section = item.kind is .Section
     let row = v.style(ui.Style {
         radius: 8.0
@@ -566,7 +566,7 @@ priv fn draw_item_bar(a: infinitzoom.app.App, mut v: ui.View<infinitzoom.app.Msg
                 .Note => {
                     tool(mut v, "edit", "pencil", "Write", false, .Edit)
                     if !item.needs.is_empty() { tool(mut v, "file", "photo.on.rectangle", "Add it", true, .Use(.Files)); icon_tool(mut v, "have", "checkmark", "Keep this as a note", infinitzoom.look.INK, .HaveIt) }
-                    if infinitzoom.lesson.bullets(item.body) > 0 { icon_tool(mut v, "reveal", "list.bullet.indent", "Show bullets one at a time", lit(item.reveal), .ToggleReveal) }
+                    if infinitzoom.outline.bullets(item.body) > 0 { icon_tool(mut v, "reveal", "list.bullet.indent", "Show bullets one at a time", lit(item.reveal), .ToggleReveal) }
                     tints(item, infinitzoom.look.PAPERS, mut v)
                 }
                 .Section => {

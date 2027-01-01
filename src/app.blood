@@ -341,7 +341,7 @@ pub fn App.heading_to(a: App) -> Option<u64> { if a.departure is .Some(d) { d.fo
 
 pub fn App.bullets_open(a: App, id: u64) -> Option<(u64, u64)> {
     let .Some(item) = a.board.item(id) else { return .None }
-    let all = infinitzoom.lesson.bullets(item.body)
+    let all = infinitzoom.outline.bullets(item.body)
     if !a.presenting || !item.reveal || !(item.kind is .Note) || all == 0 { return .None }
     .Some((std.num.min<u64>(a.opened.lookup(id) ?? 0, all), all))
 }
@@ -403,7 +403,7 @@ priv fn App.run_card(mut a: App, asked: u64) needs { infinitzoom.stage.Stage } {
 priv fn App.ran(mut a: App, id: u64, token: u64, running: bool, code: i64, text: str) needs { infinitzoom.stage.Stage } {
     let .Some(known) = a.outcomes.lookup(id) else { return }
     if known.token != token { return }
-    let parts = infinitzoom.lesson.note_parts(text)
+    let parts = infinitzoom.outline.note_parts(text)
     let next = if running {
         infinitzoom.runner.Outcome { token, text: text.clone() }
     } else {
@@ -1518,14 +1518,14 @@ pub fn App.fill_card(mut a: App, id: u64, kind: infinitzoom.board.Kind, body: st
     a.drop_picture(id)
     let old = a.board.items[i].clone()
     if old.kind is .Note {
-        let parts = infinitzoom.lesson.note_parts(old.body)
+        let parts = infinitzoom.outline.note_parts(old.body)
         old.title = parts.0
         if old.script.is_empty() { old.script = parts.1.trim() }
     } else if old.title.is_empty() || old.title == infinitzoom.link.site_name(old.body) {
         old.title = ""
     }
     if old.title.is_empty() { old.title = name.clone() }
-    let room = if kind.keeps_shape() { infinitzoom.lesson.fitted(old.area, area.w, area.h) } else { old.area }
+    let room = if kind.keeps_shape() { infinitzoom.outline.fitted(old.area, area.w, area.h) } else { old.area }
     a.board.items[i] = infinitzoom.board.Item { kind, body: body.clone(), area: room, needs: "", starts: 0.0, ends: 0.0, reveal: false, language: "", folder: "", ..old }
     a.touch()
 }
@@ -2303,7 +2303,7 @@ pub fn App.asked_about(a: App) -> Option<infinitzoom.ask.Card> {
     let on = if a.selected is .Some(_) { a.selected } else { a.focus }
     let .Some(id) = on else { return .None }
     let .Some(item) = a.board.item(id) else { return .None }
-    .Some(infinitzoom.ask.Card { id, title: item.heading(), kind: infinitzoom.lesson.kind_name(item.kind) })
+    .Some(infinitzoom.ask.Card { id, title: item.heading(), kind: infinitzoom.outline.kind_name(item.kind) })
 }
 
 priv fn App.allow_always(mut a: App) needs { std.sys.Fs, infinitzoom.stage.Stage } {
@@ -2340,7 +2340,7 @@ priv fn App.send_ask(mut a: App, words: str) needs { std.sys.Fs, infinitzoom.sta
 }
 
 priv fn App.ask_heard(mut a: App, token: u64, running: bool, code: i64, text: str) needs { std.sys.Fs, infinitzoom.stage.Stage } {
-    let body = if running { text.clone() } else { infinitzoom.lesson.note_parts(text).1.clone() }
+    let body = if running { text.clone() } else { infinitzoom.outline.note_parts(text).1.clone() }
     let finished = a.ask.hear(token, running, code, body)
     if finished { a.drop_permission() }
     if finished && !a.ask.open { a.tell("${infinitzoom.ask.AGENT} is done. Press A to read the reply.") }

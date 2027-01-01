@@ -59,7 +59,7 @@ test "flying to where we already are takes no time" {
 
 test "a section carries the cards inside it and nothing else" {
     let b = infinitzoom.board.Board {}
-    let section = b.add(.Section, area(0.0, 0.0, 1000.0, 1000.0), "Lesson 1", "")
+    let section = b.add(.Section, area(0.0, 0.0, 1000.0, 1000.0), "Part 1", "")
     let inside = b.add(.Note, area(100.0, 100.0, 200.0, 200.0), "", "Hi")
     let outside = b.add(.Note, area(3000.0, 100.0, 200.0, 200.0), "", "Bye")
     b.shift(b.carried_by(section).view_of(), 50.0, -20.0)
@@ -187,15 +187,15 @@ test "new notes, tables and sections start plain, and code keeps the dark theme"
 test "the status bar counts cards and leaves sections out" {
     let b = infinitzoom.board.Board {}
     let room = infinitzoom.camera.Area { x: 0.0, y: 0.0, w: 100.0, h: 100.0 }
-    assert infinitzoom.lesson.counted(b, .None) == "No cards yet"
+    assert infinitzoom.outline.counted(b, .None) == "No cards yet"
     let section = b.add(.Section, room, "Part", "")
     let first = b.add(.Note, room, "", "One")
-    assert infinitzoom.lesson.counted(b, .None) == "1 card"
+    assert infinitzoom.outline.counted(b, .None) == "1 card"
     let second = b.add(.Note, room, "", "Two")
-    assert infinitzoom.lesson.counted(b, .None) == "2 cards"
-    assert infinitzoom.lesson.counted(b, .Some(section)) == "2 cards"
-    assert infinitzoom.lesson.counted(b, .Some(first)) == "Card 1 of 2"
-    assert infinitzoom.lesson.counted(b, .Some(second)) == "Card 2 of 2"
+    assert infinitzoom.outline.counted(b, .None) == "2 cards"
+    assert infinitzoom.outline.counted(b, .Some(section)) == "2 cards"
+    assert infinitzoom.outline.counted(b, .Some(first)) == "Card 1 of 2"
+    assert infinitzoom.outline.counted(b, .Some(second)) == "Card 2 of 2"
 }
 
 test "the window is named after the board" {

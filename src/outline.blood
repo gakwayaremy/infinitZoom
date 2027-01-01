@@ -1,4 +1,4 @@
-namespace infinitzoom.lesson
+namespace infinitzoom.outline
 
 pub const NOTE_W: f64 = 440.0
 pub const NOTE_H: f64 = 300.0

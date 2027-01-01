@@ -35,8 +35,8 @@ scripts/make-linux.sh
 You need Docker, and the script works from a Mac too. It puts a `.deb`, an `.rpm` and a `.tar.gz` in `dist/linux`, built for the processor you're on. Add `x86_64` or `arm64` to choose one.
 
 ```
-sudo apt install ./dist/linux/infinitzoom_0.0.19_amd64.deb
-sudo dnf install ./dist/linux/infinitzoom-0.0.19-1.x86_64.rpm
+sudo apt install ./dist/linux/infinitzoom_0.0.20_amd64.deb
+sudo dnf install ./dist/linux/infinitzoom-0.0.20-1.x86_64.rpm
 ```
 
 It needs glibc 2.38, so Ubuntu 24.04, Fedora 39 or anything newer. The archive runs from wherever you unpack it, but you have to install GTK 3, WebKitGTK 4.1 and GStreamer yourself. Recording needs an H.264 encoder: `gstreamer1.0-plugins-ugly` on Ubuntu, `gstreamer1-plugin-openh264` on Fedora. On a Wayland desktop the app runs through XWayland.
@@ -248,7 +248,7 @@ The version number for every package comes from `VERSION` in `src/wire.blood`.
 - `src/icons.blood` and `assets/fonts/Icons.ttf` are the toolbar icons for Linux and Windows, made by `scripts/make-icons.py` from [Phosphor](https://phosphoricons.com)
 - `packaging` holds the build files for each system, and `assets/licenses` the licences that ship with the app
 - `src/look.blood` has every color of the interface; the native panels repeat them
-- `src/lesson.blood` and `src/timeline.blood` hold the rules for plans, layout, chapters and captions
+- `src/outline.blood` and `src/timeline.blood` hold the rules for plans, layout, chapters and captions
 - `src/ask.blood` builds what the Ask window sends to Claude Code and reads what comes back, with tests in `ask_tests.blood`
 - `src/live.blood` knows the streaming sites and makes the opener and closing cards, with tests in `live_tests.blood`; `native/live.m` streams on a Mac through `native/shared/rtmp.c`, and `native/linux/record.c` streams on Linux
 - `site/` is the website and documentation, published to GitHub Pages by `.github/workflows/pages.yml`

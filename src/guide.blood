@@ -26,7 +26,7 @@ pub fn remaining(b: infinitzoom.board.Board, here: Option<u64>) -> str {
     let counting = here is .None
     for item in b.items {
         if here == .Some(item.id) { counting = true }
-        if counting { seconds += infinitzoom.lesson.spoken_seconds(item) }
+        if counting { seconds += infinitzoom.outline.spoken_seconds(item) }
     }
     if seconds < 1.0 { "" } else if seconds < 60.0 { "under 1 min left" } else { "about ${std.f64.round(seconds / 60.0).to_u64()} min left" }
 }
@@ -34,13 +34,13 @@ pub fn remaining(b: infinitzoom.board.Board, here: Option<u64>) -> str {
 pub fn rows(b: infinitzoom.board.Board, here: Option<u64>, camera: bool, script: bool, recording: bool) -> str {
     let title = b.name.clone()
     if here is .Some(id) { if b.item(id) is .Some(item) { title = item.heading() } }
-    let place = infinitzoom.lesson.counted(b, here)
+    let place = infinitzoom.outline.counted(b, here)
     let left = remaining(b, here)
     let out: Vec<str> = ["head\t${one_line(title)}\t${if left.is_empty() { place } else { "$place, $left" }}"]
     let at: Option<u64> = if here is .Some(id) { b.index_of(id) } else { .None }
     for i in 0..b.items.len() {
         let state = if at is .Some(now) { if i < now { PASSED } else if i == now { HERE } else { AHEAD } } else { AHEAD }
-        let level: u64 = if b.items[i].kind is .Section { 0 } else if infinitzoom.lesson.section_of(b, b.items[i].id) is .Some(_) { 2 } else { 1 }
+        let level: u64 = if b.items[i].kind is .Section { 0 } else if infinitzoom.outline.section_of(b, b.items[i].id) is .Some(_) { 2 } else { 1 }
         out.push("stop\t${b.items[i].id}\t${one_line(b.items[i].heading())}\t$state\t$level")
     }
     out.push("button\t${code(.Camera)}\tCamera\t${flag(camera)}")

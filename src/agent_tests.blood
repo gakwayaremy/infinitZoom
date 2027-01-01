@@ -15,11 +15,11 @@ priv fn two_sections() -> infinitzoom.board.Board {
     let a2 = note(mut b, "a2")
     let two = section(mut b, "Two")
     let b1 = note(mut b, "b1")
-    let plan: Vec<infinitzoom.lesson.Group> = [
-        infinitzoom.lesson.Group { section: .Some(one), cards: [a1, a2] },
-        infinitzoom.lesson.Group { section: .Some(two), cards: [b1] },
+    let plan: Vec<infinitzoom.outline.Group> = [
+        infinitzoom.outline.Group { section: .Some(one), cards: [a1, a2] },
+        infinitzoom.outline.Group { section: .Some(two), cards: [b1] },
     ]
-    infinitzoom.lesson.arrange(mut b, plan, 0.0, 0.0)
+    infinitzoom.outline.arrange(mut b, plan, 0.0, 0.0)
     b
 }
 
@@ -35,9 +35,9 @@ priv fn no_overlaps(b: infinitzoom.board.Board) -> bool {
 
 test "a plan puts every card inside its own section" {
     let b = two_sections()
-    assert infinitzoom.lesson.section_of(b, 2) == .Some(1)
-    assert infinitzoom.lesson.section_of(b, 3) == .Some(1)
-    assert infinitzoom.lesson.section_of(b, 5) == .Some(4)
+    assert infinitzoom.outline.section_of(b, 2) == .Some(1)
+    assert infinitzoom.outline.section_of(b, 3) == .Some(1)
+    assert infinitzoom.outline.section_of(b, 5) == .Some(4)
     assert no_overlaps(b)
 }
 
@@ -46,24 +46,24 @@ test "adding cards to a section grows it and moves its neighbours" (seed: u64, m
     let third = section(mut b, "Three")
     let wide: Vec<u64> = []
     for _n in 0..3u64 { wide.push(note(mut b, "wide")) }
-    let plan: Vec<infinitzoom.lesson.Group> = [
-        infinitzoom.lesson.Group { section: .Some(1), cards: [2] },
-        infinitzoom.lesson.Group { section: .Some(third), cards: wide.clone() },
-        infinitzoom.lesson.Group { section: .Some(4), cards: [3, 5] },
+    let plan: Vec<infinitzoom.outline.Group> = [
+        infinitzoom.outline.Group { section: .Some(1), cards: [2] },
+        infinitzoom.outline.Group { section: .Some(third), cards: wide.clone() },
+        infinitzoom.outline.Group { section: .Some(4), cards: [3, 5] },
     ]
-    infinitzoom.lesson.arrange(mut b, plan, 0.0, 0.0)
+    infinitzoom.outline.arrange(mut b, plan, 0.0, 0.0)
     for _round in 0..4u64 {
         let more: Vec<u64> = []
         for _n in 0..1 + t.pick(5) { more.push(note(mut b, "new")) }
         let pick = t.pick(3)
         let home: u64 = if pick == 0 { 1 } else if pick == 1 { 4 } else { third }
-        infinitzoom.lesson.put_in_section(mut b, home, more)
-        for id in more { assert infinitzoom.lesson.section_of(b, id) == .Some(home) }
+        infinitzoom.outline.put_in_section(mut b, home, more)
+        for id in more { assert infinitzoom.outline.section_of(b, id) == .Some(home) }
         assert no_overlaps(b)
     }
-    assert infinitzoom.lesson.section_of(b, 2) == .Some(1)
-    assert infinitzoom.lesson.section_of(b, 3) == .Some(4)
-    for id in wide { assert infinitzoom.lesson.section_of(b, id) == .Some(third) }
+    assert infinitzoom.outline.section_of(b, 2) == .Some(1)
+    assert infinitzoom.outline.section_of(b, 3) == .Some(4)
+    for id in wide { assert infinitzoom.outline.section_of(b, id) == .Some(third) }
 }
 
 test "tidying keeps every card and its section" {
@@ -71,41 +71,41 @@ test "tidying keeps every card and its section" {
     let loose = note(mut b, "loose")
     b.shift([loose], 5000.0, 5000.0)
     let before = b.items.len()
-    let plan = infinitzoom.lesson.groups(b)
-    infinitzoom.lesson.arrange(mut b, plan, 0.0, 0.0)
+    let plan = infinitzoom.outline.groups(b)
+    infinitzoom.outline.arrange(mut b, plan, 0.0, 0.0)
     assert b.items.len() == before
-    assert infinitzoom.lesson.section_of(b, loose) == .None
-    assert infinitzoom.lesson.section_of(b, 3) == .Some(1)
+    assert infinitzoom.outline.section_of(b, loose) == .None
+    assert infinitzoom.outline.section_of(b, 3) == .Some(1)
     assert no_overlaps(b)
 }
 
 test "moving a card changes only its place in the running order" {
     let b = two_sections()
-    infinitzoom.lesson.put_after(mut b, [5], .Some(2))
+    infinitzoom.outline.put_after(mut b, [5], .Some(2))
     let order: Vec<u64> = []
     for item in b.items { order.push(item.id) }
     assert order == [1, 2, 5, 3, 4]
-    infinitzoom.lesson.put_after(mut b, [3], .None)
+    infinitzoom.outline.put_after(mut b, [3], .None)
     assert b.items[0].id == 3 && b.items.len() == 5
 }
 
 test "a note splits into heading and text and back" {
-    let parts = infinitzoom.lesson.note_parts("Title\n- one\n- two")
+    let parts = infinitzoom.outline.note_parts("Title\n- one\n- two")
     assert parts.0 == "Title" && parts.1 == "- one\n- two"
-    assert infinitzoom.lesson.note_body("Title", "- one\n- two") == "Title\n- one\n- two"
-    assert infinitzoom.lesson.note_body("A\nB", "") == "A B"
-    assert infinitzoom.lesson.bullets("- not a bullet\n- one\n* two\nthree") == 2
+    assert infinitzoom.outline.note_body("Title", "- one\n- two") == "Title\n- one\n- two"
+    assert infinitzoom.outline.note_body("A\nB", "") == "A B"
+    assert infinitzoom.outline.bullets("- not a bullet\n- one\n* two\nthree") == 2
 }
 
 test "time comes from the plan, then the clip, then the script" {
     let b = two_sections()
     b.items[1].script = "one two three four five"
-    assert infinitzoom.lesson.spoken_seconds(b.items[1]) == 2.0
+    assert infinitzoom.outline.spoken_seconds(b.items[1]) == 2.0
     b.items[1].starts = 3.0
     b.items[1].ends = 10.0
-    assert infinitzoom.lesson.spoken_seconds(b.items[1]) == 7.0
+    assert infinitzoom.outline.spoken_seconds(b.items[1]) == 7.0
     b.items[1].seconds = 40.0
-    assert infinitzoom.lesson.total_seconds(b) == 40.0
+    assert infinitzoom.outline.total_seconds(b) == 40.0
 }
 
 test "undo knows whose change comes next" {
@@ -175,20 +175,20 @@ test "the tool list is readable and explains mistakes" {
 test "a file being copied is not something the person still has to supply" {
     let b = two_sections()
     b.items[1].needs = "a photo of the desk"
-    b.items[2].needs = infinitzoom.lesson.copying("clip.mp4")
-    let missing = infinitzoom.lesson.missing(b)
+    b.items[2].needs = infinitzoom.outline.copying("clip.mp4")
+    let missing = infinitzoom.outline.missing(b)
     assert missing.len() == 1
     assert missing[0].id == b.items[1].id
-    assert infinitzoom.lesson.still_needed(b) == 1
+    assert infinitzoom.outline.still_needed(b) == 1
 }
 
 test "script minutes ignore the planned seconds" {
     let b = two_sections()
     b.items[1].script = "one two three four five"
-    let spoken = infinitzoom.lesson.script_seconds(b)
+    let spoken = infinitzoom.outline.script_seconds(b)
     b.items[1].seconds = 300.0
-    assert infinitzoom.lesson.script_seconds(b) == spoken
-    assert infinitzoom.lesson.total_seconds(b) >= 300.0
+    assert infinitzoom.outline.script_seconds(b) == spoken
+    assert infinitzoom.outline.total_seconds(b) >= 300.0
 }
 
 test "a long source is cut in the board view and whole when asked for alone" {
@@ -196,10 +196,10 @@ test "a long source is cut in the board view and whole when asked for alone" {
     let long = std.text.repeat("<p>é</p>", 400)
     let id = b.add(.Html, infinitzoom.camera.Area { x: 0.0, y: 0.0, w: 1280.0, h: 720.0 }, "Design", long)
     let .Some(item) = b.item(id) else { assert false; return }
-    let short = infinitzoom.lesson.view_card(b, item)
+    let short = infinitzoom.outline.view_card(b, item)
     assert short.kind == "html" && short.source.len() < 1700 && short.source.contains("Call get_board")
-    assert infinitzoom.lesson.view_whole_card(b, item).source == long
-    assert infinitzoom.lesson.markdown(b).contains("````html\n<p>")
+    assert infinitzoom.outline.view_whole_card(b, item).source == long
+    assert infinitzoom.outline.markdown(b).contains("````html\n<p>")
 }
 
 test "the card fields take html, code and markdown" {
