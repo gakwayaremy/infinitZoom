@@ -12,6 +12,18 @@ static int g_pending;
 
 static GdkRectangle wanted_area(void) { return g_whole ? iz_screen_area(false) : iz_board_area(); }
 
+static void cut_card(cairo_region_t *region, double scale) {
+    IZRect r = iz_camera_hole();
+    if (r.w <= 0) return;
+    cairo_rectangle_int_t hole = {(int)(r.x * scale), (int)(r.y * scale), (int)(r.w * scale), (int)(r.h * scale)};
+    cairo_region_subtract_rectangle(region, &hole);
+    int reach = (int)(22 * scale);
+    for (int corner = 0; corner < 4; corner++) {
+        cairo_rectangle_int_t grip = {hole.x + (corner & 1 ? hole.width : 0) - reach, hole.y + (corner & 2 ? hole.height : 0) - reach, reach * 2, reach * 2};
+        cairo_region_union_rectangle(region, &grip);
+    }
+}
+
 static void place_input(void) {
     double scale = iz_scale();
     cairo_region_t *region = cairo_region_create();
@@ -22,6 +34,7 @@ static void place_input(void) {
         IZRect r = iz_camera_place();
         cairo_rectangle_int_t face = {(int)(r.x * scale), (int)(r.y * scale), (int)(r.w * scale), (int)(r.h * scale)};
         cairo_region_union_rectangle(region, &face);
+        if (iz_camera_layout() == CAMERA_CARD) cut_card(region, scale);
     }
     gtk_widget_input_shape_combine_region(g_window, region);
     cairo_region_destroy(region);
@@ -57,6 +70,16 @@ static gboolean draw(GtkWidget *widget, cairo_t *c, gpointer data) {
     return TRUE;
 }
 
+static void raise_panels(void) {
+    GList *all = gtk_window_list_toplevels();
+    for (GList *one = all; one; one = one->next) {
+        GtkWidget *panel = one->data;
+        if (panel == g_window || !gtk_widget_get_visible(panel)) continue;
+        if (gtk_window_get_type_hint(GTK_WINDOW(panel)) == GDK_WINDOW_TYPE_HINT_UTILITY) gdk_window_raise(gtk_widget_get_window(panel));
+    }
+    g_list_free(all);
+}
+
 static gboolean press(GtkWidget *widget, GdkEventButton *e, gpointer data) {
     (void)widget;
     (void)data;
@@ -69,6 +92,7 @@ static gboolean press(GtkWidget *widget, GdkEventButton *e, gpointer data) {
         if (e->button == 3) {
             iz_emit_at(IZ_CAMERA_MENU, 0, 0, 0, 0, "");
         } else if (e->button == 1) {
+            iz_camera_press(x, y);
             g_grabbed = true;
             g_dragged = false;
             g_grab_x = x;
@@ -78,11 +102,20 @@ static gboolean press(GtkWidget *widget, GdkEventButton *e, gpointer data) {
     return TRUE;
 }
 
+static void point_at(GtkWidget *widget, double x, double y) {
+    static const char *const names[] = {"move", "nw-resize", "ne-resize", "sw-resize", "se-resize"};
+    const char *name = iz_camera_layout() == CAMERA_CARD ? names[iz_camera_grip(x, y)] : "default";
+    if (iz_overlay_tool() == TOOL_PEN) name = "crosshair";
+    GdkCursor *cursor = gdk_cursor_new_from_name(gtk_widget_get_display(widget), name);
+    gdk_window_set_cursor(gtk_widget_get_window(widget), cursor);
+    if (cursor) g_object_unref(cursor);
+}
+
 static gboolean move(GtkWidget *widget, GdkEventMotion *e, gpointer data) {
-    (void)widget;
     (void)data;
     double scale = iz_scale(), x = e->x / scale, y = e->y / scale;
     if (g_pen_down) iz_overlay_pen_move(x, y);
+    if (!g_grabbed) point_at(widget, x, y);
     if (g_grabbed && (g_dragged || hypot(x - g_grab_x, y - g_grab_y) > 3)) {
         g_dragged = true;
         iz_camera_drag(x - g_grab_x, y - g_grab_y);
@@ -95,9 +128,10 @@ static gboolean move(GtkWidget *widget, GdkEventMotion *e, gpointer data) {
 static gboolean lift(GtkWidget *widget, GdkEventButton *e, gpointer data) {
     (void)widget;
     (void)data;
+    raise_panels();
     if (e->button != 1) return TRUE;
     if (g_pen_down) iz_overlay_pen_up();
-    if (g_grabbed && !g_dragged) iz_emit_at(IZ_CAMERA_NEXT, 0, 0, 0, 0, "");
+    if (g_grabbed && !g_dragged && iz_camera_layout() != CAMERA_CARD) iz_emit_at(IZ_CAMERA_NEXT, 0, 0, 0, 0, "");
     g_pen_down = g_grabbed = false;
     return TRUE;
 }
@@ -148,6 +182,8 @@ static void follow_area(void) {
     if (w != to.width || h != to.height) gtk_window_resize(GTK_WINDOW(g_window), to.width, to.height);
     if (x != to.x || y != to.y) gtk_window_move(GTK_WINDOW(g_window), to.x, to.y);
     double scale = iz_scale();
+    GdkRectangle board = iz_board_area();
+    iz_overlay_inset(g_whole ? (board.x - to.x) / scale : 0, g_whole ? (board.y - to.y) / scale : 0);
     iz_overlay_room(to.width / scale, to.height / scale, scale, g_whole);
 }
 

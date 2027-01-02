@@ -20,6 +20,7 @@ enum {
     IZ_RUN = 28,
     IZ_RAN = 29,
     IZ_JUMP = 30,
+    IZ_CARD_DRAGGED = 32,
 };
 
 NSWindow *iz_window(void);

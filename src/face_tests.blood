@@ -14,7 +14,11 @@ test "the camera cycles through every shape and full screen toggles back" {
     assert infinitzoom.face.Shape.Circle.next() == .Square
     assert infinitzoom.face.Shape.Square.next() == .Side
     assert infinitzoom.face.Shape.Side.next() == .Full
-    assert infinitzoom.face.Shape.Full.next() == .Circle
+    assert infinitzoom.face.Shape.Full.next() == .Card
+    assert infinitzoom.face.Shape.Card.next() == .Circle
+    assert s.shown(.Card).asked(.Card, .Card) == .Square
+    assert s.asked(.Full, .Card) == .Card
+    assert s.shown(.Card).home == .Square
     assert s.asked(.Square, .Full) == .Full
     assert s.shown(.Full).asked(.Full, .Full) == .Square
     assert s.shown(.Off).home == .Square
@@ -47,7 +51,7 @@ test "values stay inside their limits" {
 
 test "everything in the menu and the panel can be read back" {
     let s = infinitzoom.face.Settings {}
-    for shape in [infinitzoom.face.Shape.Circle, .Square, .Side, .Full] {
+    for shape in [infinitzoom.face.Shape.Circle, .Square, .Side, .Full, .Card] {
         for code in codes(infinitzoom.face.menu(s, shape, false), ["item"]) { assert infinitzoom.face.read(code, 0.0) is .Some(_) }
         for code in codes(infinitzoom.face.panel(s, shape), ["choice", "slider", "switch", "button"]) { assert infinitzoom.face.read(code, 0.0) is .Some(_) }
     }
@@ -67,4 +71,41 @@ test "saved settings load again, also from an older file" {
 test "the native side gets one number per control and the mirror" {
     assert infinitzoom.face.Settings {}.numbers().len() == 14
     assert infinitzoom.face.Settings {}.flipped().numbers()[13] == 0.0
+}
+
+test "the card stays on screen at the size asked and keeps its shape" {
+    let s = infinitzoom.face.Settings { card_x: 1.0, card_y: 0.0, card_size: 0.5 }
+    let wide = s.placed(1000.0, 800.0, 1600.0, 900.0)
+    assert wide.w == 500.0 && wide.h == 281.25
+    assert wide.x == 484.0 && wide.y == 16.0
+    let tall = s.placed(1000.0, 800.0, 100.0, 400.0)
+    assert tall.h == 400.0 && tall.w == 100.0 && tall.x == 884.0
+    let flat = s.placed(1000.0, 800.0, 0.0, 0.0)
+    assert flat.w == 400.0 && flat.h == 400.0
+}
+
+test "dragging moves the card and a corner resizes it in place" {
+    let s = infinitzoom.face.Settings { card_x: 0.5, card_y: 0.5, card_size: 0.5 }
+    let held = s.placed(1000.0, 800.0, 1600.0, 900.0)
+    let moved = s.dragged(0, -100.0, 80.0, 1000.0, 800.0, held)
+    assert moved.placed(1000.0, 800.0, 1600.0, 900.0).x == held.x - 100.0
+    assert moved.placed(1000.0, 800.0, 1600.0, 900.0).y == held.y + 80.0
+    assert moved.card_size == s.card_size
+    let far = s.dragged(0, 9000.0, 9000.0, 1000.0, 800.0, held).placed(1000.0, 800.0, 1600.0, 900.0)
+    assert far.x + far.w == 984.0 && far.y + far.h == 784.0
+    let bigger = s.dragged(4, 50.0, 28.125, 1000.0, 800.0, held)
+    assert bigger.card_size > 0.59 && bigger.card_size < 0.61
+    assert s.dragged(1, -50.0, -28.125, 1000.0, 800.0, held).card_size == bigger.card_size
+    assert s.dragged(4, -9000.0, -9000.0, 1000.0, 800.0, held).card_size == 0.2
+    assert s.dragged(4, 9000.0, 9000.0, 1000.0, 800.0, held).card_size == 0.92
+    assert s.dragged(0, 10.0, 10.0, 1000.0, 800.0, infinitzoom.camera.Area {}) == s
+}
+
+test "the card's place is saved, repaired when broken and cleared by reset" {
+    let s = infinitzoom.face.Settings { card_x: 0.2, card_size: 0.7 }
+    assert (std.json.decode<infinitzoom.face.Settings>(std.json.encode(s)) ?? infinitzoom.face.Settings {}) == s
+    let bad = infinitzoom.face.Settings { home: .Card, card_x: 7.0, card_size: -1.0 }.settled()
+    assert bad.home == .Circle && bad.card_x == 1.0 && bad.card_size == 0.2
+    assert s.fresh().card_x == infinitzoom.face.Settings {}.card_x
+    assert s.card_grown(true).card_size > s.card_size
 }

@@ -124,6 +124,24 @@ static bool sheet_ready(int w, int h) {
     return true;
 }
 
+static HRGN around_card(int w, int h, double scale) {
+    IZRect r = iz_camera_hole();
+    if (r.w <= 0) return NULL;
+    RECT hole = {(LONG)(r.x * scale), (LONG)(r.y * scale), (LONG)((r.x + r.w) * scale), (LONG)((r.y + r.h) * scale)};
+    HRGN shape = CreateRectRgn(0, 0, w, h);
+    HRGN cut = CreateRectRgnIndirect(&hole);
+    CombineRgn(shape, shape, cut, RGN_DIFF);
+    DeleteObject(cut);
+    int reach = (int)(22 * scale);
+    for (int corner = 0; corner < 4; corner++) {
+        int x = corner & 1 ? hole.right : hole.left, y = corner & 2 ? hole.bottom : hole.top;
+        HRGN grip = CreateRectRgn(x - reach, y - reach, x + reach, y + reach);
+        CombineRgn(shape, shape, grip, RGN_OR);
+        DeleteObject(grip);
+    }
+    return shape;
+}
+
 static void place_catcher(RECT area, bool shown) {
     bool pen = iz_overlay_tool() == TOOL_PEN;
     bool camera = iz_camera_layout() != CAMERA_OFF;
@@ -141,6 +159,7 @@ static void place_catcher(RECT area, bool shown) {
         place.right = place.left + (LONG)(r.w * scale);
         place.bottom = place.top + (LONG)(r.h * scale);
         if (iz_camera_layout() == CAMERA_CIRCLE) shape = CreateEllipticRgn(0, 0, place.right - place.left + 1, place.bottom - place.top + 1);
+        if (iz_camera_layout() == CAMERA_CARD) shape = around_card(place.right - place.left, place.bottom - place.top, scale);
     }
     SetWindowRgn(g_catcher, shape, FALSE);
     SetWindowPos(g_catcher, g_whole ? HWND_TOPMOST : HWND_TOP, place.left, place.top, place.right - place.left, place.bottom - place.top, SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOOWNERZORDER);
@@ -152,6 +171,8 @@ void iz_overlay_refresh(void) {
     int w = area.right - area.left, h = area.bottom - area.top;
     double scale = iz_scale();
     bool shown = iz_overlay_needed() && w > 0 && h > 0 && (g_whole || (IsWindowVisible(g_board) && !IsIconic(g_board)));
+    RECT board = iz_board_area();
+    iz_overlay_inset(g_whole ? (board.left - area.left) / scale : 0, g_whole ? (board.top - area.top) / scale : 0);
     iz_overlay_room(w / scale, h / scale, scale, g_whole);
     InterlockedExchange(&g_paint_asked, 0);
     if (shown != (bool)IsWindowVisible(g_overlay) && !shown) ShowWindow(g_overlay, SW_HIDE);
@@ -229,6 +250,7 @@ static void catch_down(HWND window) {
     g_grab = pointer_pixels();
     g_moved = false;
     g_dragging = true;
+    iz_camera_press((g_grab.x - area.left) / scale, (g_grab.y - area.top) / scale);
     if (iz_overlay_tool() == TOOL_PEN) iz_overlay_pen_down((g_grab.x - area.left) / scale, (g_grab.y - area.top) / scale);
 }
 
@@ -252,7 +274,17 @@ static void catch_up(void) {
     g_dragging = false;
     ReleaseCapture();
     if (iz_overlay_tool() == TOOL_PEN) iz_overlay_pen_up();
-    else if (!g_moved) iz_emit_at(IZ_CAMERA_NEXT, 0, 0, 0, 0, "");
+    else if (!g_moved && iz_camera_layout() != CAMERA_CARD) iz_emit_at(IZ_CAMERA_NEXT, 0, 0, 0, 0, "");
+}
+
+static LPCWSTR pointer_shape(void) {
+    if (iz_overlay_tool() == TOOL_PEN) return (LPCWSTR)IDC_CROSS;
+    if (iz_camera_layout() != CAMERA_CARD) return (LPCWSTR)IDC_HAND;
+    double scale = iz_scale();
+    RECT area = overlay_area();
+    POINT at = pointer_pixels();
+    uint64_t grip = iz_camera_grip((at.x - area.left) / scale, (at.y - area.top) / scale);
+    return (LPCWSTR)(grip == 0 ? IDC_SIZEALL : grip == 1 || grip == 4 ? IDC_SIZENWSE : IDC_SIZENESW);
 }
 
 static LRESULT CALLBACK catch_mouse(HWND window, UINT message, WPARAM w, LPARAM l) {
@@ -269,7 +301,7 @@ static LRESULT CALLBACK catch_mouse(HWND window, UINT message, WPARAM w, LPARAM 
             iz_emit_at(IZ_PAN, 1, 0, -GET_WHEEL_DELTA_WPARAM(w) / 120.0 * 40, 0, "");
             return 0;
         case WM_SETCURSOR:
-            SetCursor(LoadCursorW(NULL, (LPCWSTR)(iz_overlay_tool() == TOOL_PEN ? IDC_CROSS : IDC_HAND)));
+            SetCursor(LoadCursorW(NULL, pointer_shape()));
             return TRUE;
         default: return DefWindowProcW(window, message, w, l);
     }

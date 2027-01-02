@@ -49,6 +49,7 @@ pub fn catch_up(mut a: infinitzoom.app.App, mut sh: ui.Window) needs { ui.Window
     a.settle_pictures(mut sh)
     a.release_stale(mut sh)
     a.show_video(mut sh)
+    a.sync_card_window(true)
     if !(std.os.target() is .MacOs) { a.clip_page() }
     a.prepare()
 }

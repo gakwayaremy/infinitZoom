@@ -54,3 +54,5 @@ pub fn is_full_path(on: std.os.Os, path: str) -> bool {
 }
 
 pub fn path_start(on: std.os.Os) -> str { if on is .Windows { "a drive, like C:\\" } else { "/" } }
+
+pub fn draws_over_camera(on: std.os.Os) -> bool { on is .MacOs }

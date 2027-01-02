@@ -44,6 +44,7 @@ pub extern service Stage {
     fn ink_view(x: f64, y: f64, zoom: f64) = "iz_ink_view"
     fn ink_clear() -> u64 = "iz_ink_clear"
     fn camera(layout: u64) = "iz_camera"
+    fn camera_window(x: f64, y: f64, w: f64, h: f64, radius: f64, glide: u64) = "iz_camera_window"
     fn devices(mut out: [u8]) -> u64 = "iz_devices"
     fn use_device(mic: u64, id: [u8]) = "iz_use_device"
     fn camera_look(numbers: [f64]) = "iz_camera_look"
@@ -122,6 +123,7 @@ pub enum Event {
     CameraRefused { why: str }
     CameraNext
     CameraMenu
+    CardDragged { grip: u64, dx: f64, dy: f64 }
     SourceText { item: u64, text: str }
     SourceDone
     RunAsked { item: u64 }
@@ -174,6 +176,7 @@ pub fn next_event() -> Option<Event> needs { Stage } {
         31 => Event.StopAsked
         24 => Event.Chosen { code: item, value: a }
         25 => Event.CameraMenu
+        32 => Event.CardDragged { grip: item, dx: x, dy: y }
         26 => Event.SourceText { item, text }
         27 => Event.SourceDone
         28 => Event.RunAsked { item }

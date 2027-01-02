@@ -36,10 +36,11 @@ enum {
     IZ_RUN = 28,
     IZ_RAN = 29,
     IZ_JUMP = 30,
+    IZ_CARD_DRAGGED = 32,
 };
 
 enum { TOOL_NONE = 0, TOOL_LASER = 1, TOOL_PEN = 2, TOOL_SPOTLIGHT = 3 };
-enum { CAMERA_OFF = 0, CAMERA_CIRCLE = 1, CAMERA_SQUARE = 2, CAMERA_SIDE = 3, CAMERA_FULL = 4 };
+enum { CAMERA_OFF = 0, CAMERA_CIRCLE = 1, CAMERA_SQUARE = 2, CAMERA_SIDE = 3, CAMERA_FULL = 4, CAMERA_CARD = 5 };
 enum { REEL_CANCELLED = 0, REEL_STARTED = 1, REEL_SAVED = 2, REEL_PAUSED = 3, REEL_FAILED = -1 };
 enum { PANEL_CLOSED = 62, GUIDE_CLOSED = 302 };
 
@@ -151,6 +152,10 @@ void iz_camera_forget_frame(void);
 IZRect iz_camera_place(void);
 bool iz_camera_hit(double x, double y);
 void iz_camera_drag(double dx, double dy);
+void iz_camera_press(double x, double y);
+uint64_t iz_camera_grip(double x, double y);
+IZRect iz_camera_hole(void);
+void iz_overlay_inset(double x, double y);
 
 void iz_overlay_changed(void);
 void iz_camera_wanted(uint64_t layout);

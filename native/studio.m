@@ -6,12 +6,12 @@
 #import "live.h"
 
 enum { TOOL_NONE = 0, TOOL_LASER = 1, TOOL_PEN = 2, TOOL_SPOTLIGHT = 3 };
-enum { CAMERA_OFF = 0, CAMERA_CIRCLE = 1, CAMERA_SQUARE = 2, CAMERA_SIDE = 3, CAMERA_FULL = 4 };
+enum { CAMERA_OFF = 0, CAMERA_CIRCLE = 1, CAMERA_SQUARE = 2, CAMERA_SIDE = 3, CAMERA_FULL = 4, CAMERA_CARD = 5 };
 
 static const double kTrailSeconds = 0.35;
 static const double kSpotRadius = 150;
 static const double kPenWidth = 5;
-static const double kCameraMargin = 28;
+static const double kCameraMargin = 28, kCornerReach = 22;
 static const double kToolbarRoom = 86;
 
 static CGColorRef shade(uint32_t rgb, double alpha) {
@@ -243,12 +243,17 @@ uint64_t iz_ink_clear(void) {
 @property uint64_t layout;
 @property NSPoint grab;
 @property BOOL moved, dragged;
+@property(strong) CAShapeLayer *rim;
+@property uint64_t corner;
+- (void)cut:(NSSize)size glide:(BOOL)glide;
 @end
 
 static IZCamera *g_camera;
 static NSPanel *g_camera_panel;
 static BOOL g_float_camera;
 static uint64_t g_camera_wanted;
+static NSRect g_card;
+static double g_card_radius;
 static NSPoint g_camera_spot = {1, 0};
 static IZGrade g_grade = {.v = {[GRADE_ZOOM] = 1, [GRADE_SIZE] = 0.26, [GRADE_CORNERS] = 0.2, [GRADE_OUTLINE] = 3, [GRADE_MIRROR] = 1}};
 
@@ -320,6 +325,88 @@ uint64_t iz_devices(uint8_t *out, size_t cap) {
     [self.layer addSublayer:_picture];
     return self;
 }
+- (NSRect)hole {
+    if (self.layout != CAMERA_CARD || NSIsEmptyRect(g_card)) return NSZeroRect;
+    NSRect bounds = iz_window().contentView.bounds;
+    NSRect board = NSMakeRect(g_card.origin.x, bounds.size.height - NSMaxY(g_card), g_card.size.width, g_card.size.height);
+    NSRect room = camera_room(CAMERA_CARD);
+    NSRect covered = g_float_camera ? room : [iz_window() convertRectToScreen:room];
+    NSRect onscreen = [iz_window() convertRectToScreen:board];
+    return NSOffsetRect(onscreen, -covered.origin.x, -covered.origin.y);
+}
+- (uint64_t)cornerAt:(NSPoint)p {
+    NSRect hole = [self hole];
+    if (NSIsEmptyRect(hole)) return 0;
+    BOOL left = fabs(p.x - NSMinX(hole)) <= kCornerReach, right = fabs(p.x - NSMaxX(hole)) <= kCornerReach;
+    BOOL top = fabs(p.y - NSMaxY(hole)) <= kCornerReach, bottom = fabs(p.y - NSMinY(hole)) <= kCornerReach;
+    if (!(left || right) || !(top || bottom)) return 0;
+    return top ? (left ? 1 : 2) : (left ? 3 : 4);
+}
+- (void)resetCursorRects {
+    [super resetCursorRects];
+    NSRect hole = [self hole];
+    if (NSIsEmptyRect(hole)) return;
+    [self addCursorRect:NSMakeRect(0, 0, NSMinX(hole), NSHeight(self.bounds)) cursor:NSCursor.openHandCursor];
+    [self addCursorRect:NSMakeRect(NSMaxX(hole), 0, MAX(NSWidth(self.bounds) - NSMaxX(hole), 0), NSHeight(self.bounds)) cursor:NSCursor.openHandCursor];
+    [self addCursorRect:NSMakeRect(NSMinX(hole), 0, NSWidth(hole), MAX(NSMinY(hole), 0)) cursor:NSCursor.openHandCursor];
+    [self addCursorRect:NSMakeRect(NSMinX(hole), NSMaxY(hole), NSWidth(hole), MAX(NSHeight(self.bounds) - NSMaxY(hole), 0)) cursor:NSCursor.openHandCursor];
+    for (int corner = 0; corner < 4; corner++) {
+        NSPoint at = NSMakePoint(corner & 1 ? NSMaxX(hole) : NSMinX(hole), corner & 2 ? NSMaxY(hole) : NSMinY(hole));
+        [self addCursorRect:NSMakeRect(at.x - kCornerReach, at.y - kCornerReach, kCornerReach * 2, kCornerReach * 2) cursor:NSCursor.crosshairCursor];
+    }
+}
+- (NSView *)hitTest:(NSPoint)point {
+    NSPoint p = [self convertPoint:point fromView:self.superview];
+    if (NSPointInRect(p, [self hole]) && ![self cornerAt:p]) return nil;
+    return [super hitTest:point];
+}
+- (void)cut:(NSSize)size glide:(BOOL)glide {
+    NSRect hole = [self hole];
+    [self.window invalidateCursorRectsForView:self];
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    if (NSIsEmptyRect(hole)) {
+        self.layer.mask = nil;
+        [self.rim removeFromSuperlayer];
+        self.rim = nil;
+        [CATransaction commit];
+        return;
+    }
+    double radius = MIN(g_card_radius, MIN(hole.size.width, hole.size.height) / 2);
+    CGPathRef rounded = CGPathCreateWithRoundedRect(hole, radius, radius, NULL);
+    CGMutablePathRef around = CGPathCreateMutable();
+    CGPathAddRect(around, NULL, CGRectMake(0, 0, size.width, size.height));
+    CGPathAddPath(around, NULL, rounded);
+    CAShapeLayer *mask = [self.layer.mask isKindOfClass:CAShapeLayer.class] ? (CAShapeLayer *)self.layer.mask : nil;
+    CGPathRef before = mask ? CGPathRetain(mask.path) : NULL;
+    if (!mask) {
+        mask = [CAShapeLayer layer];
+        mask.fillRule = kCAFillRuleEvenOdd;
+        self.layer.mask = mask;
+    }
+    if (!self.rim) {
+        self.rim = [CAShapeLayer layer];
+        self.rim.fillColor = NULL;
+        CGColorRef white = CGColorCreateGenericGray(0.95, 0.9);
+        self.rim.strokeColor = white;
+        CGColorRelease(white);
+        [self.layer addSublayer:self.rim];
+    }
+    mask.path = around;
+    self.rim.path = rounded;
+    self.rim.lineWidth = g_grade.v[GRADE_OUTLINE] * 2;
+    if (glide && before) {
+        CABasicAnimation *move = [CABasicAnimation animationWithKeyPath:@"path"];
+        move.fromValue = (__bridge id)before;
+        move.duration = 0.45;
+        move.timingFunction = [CAMediaTimingFunction functionWithControlPoints:0.2:0.9:0.25:1];
+        [mask addAnimation:move forKey:@"path"];
+    }
+    CGPathRelease(before);
+    CGPathRelease(around);
+    CGPathRelease(rounded);
+    [CATransaction commit];
+}
 - (void)begin {
     AVCaptureDevice *device = device_to_use(NO);
     AVCaptureDeviceInput *input = device ? [AVCaptureDeviceInput deviceInputWithDevice:device error:nil] : nil;
@@ -385,6 +472,7 @@ uint64_t iz_devices(uint8_t *out, size_t cap) {
     self.layer.borderWidth = camera_floats(self.layout) ? g_grade.v[GRADE_OUTLINE] : 0;
     double dense = self.window.backingScaleFactor ?: 2;
     [self.painter use:g_grade target:CGSizeMake(size.width * dense, size.height * dense)];
+    [self cut:size glide:NO];
 }
 - (BOOL)acceptsFirstMouse:(NSEvent *)event {
     return YES;
@@ -394,10 +482,18 @@ uint64_t iz_devices(uint8_t *out, size_t cap) {
 }
 - (void)mouseDown:(NSEvent *)event {
     self.grab = event.locationInWindow;
+    self.corner = [self cornerAt:[self convertPoint:event.locationInWindow fromView:nil]];
     self.moved = (event.modifierFlags & NSEventModifierFlagControl) != 0;
     if (self.moved) [self rightMouseDown:event];
 }
 - (void)mouseDragged:(NSEvent *)event {
+    if (self.layout == CAMERA_CARD) {
+        NSPoint at = event.locationInWindow;
+        self.moved = YES;
+        iz_emit_at(IZ_CARD_DRAGGED, self.corner, at.x - self.grab.x, self.grab.y - at.y, 0, @"");
+        self.grab = at;
+        return;
+    }
     if (!camera_floats(self.layout)) return;
     self.moved = YES;
     self.dragged = YES;
@@ -414,7 +510,7 @@ uint64_t iz_devices(uint8_t *out, size_t cap) {
 }
 - (void)mouseUp:(NSEvent *)event {
     if (!g_float_camera) remember_spot();
-    if (!self.moved) iz_emit_at(IZ_CAMERA_NEXT, 0, 0, 0, 0, @"");
+    if (!self.moved && self.layout != CAMERA_CARD) iz_emit_at(IZ_CAMERA_NEXT, 0, 0, 0, 0, @"");
 }
 @end
 
@@ -429,7 +525,7 @@ static double along(double spot, double from, double room, double side) {
 }
 
 static NSRect camera_rect(uint64_t layout, NSRect room) {
-    if (layout == CAMERA_FULL) return room;
+    if (layout == CAMERA_FULL || layout == CAMERA_CARD) return room;
     if (layout == CAMERA_SIDE) {
         double w = round(room.size.width * 0.28);
         return NSMakeRect(NSMaxX(room) - w, room.origin.y, w, room.size.height);
@@ -545,8 +641,15 @@ static void open_camera(void) {
     [g_camera begin];
 }
 
+void iz_camera_window(double x, double y, double w, double h, double radius, uint64_t glide) {
+    g_card = NSMakeRect(x, y, w, h);
+    g_card_radius = radius;
+    [g_camera cut:g_camera.bounds.size glide:glide != 0];
+}
+
 void iz_camera(uint64_t layout) {
     g_camera_wanted = layout;
+    if (layout != CAMERA_CARD) g_card = NSZeroRect;
     if (layout == CAMERA_OFF) {
         [g_camera end];
         [g_camera removeFromSuperview];

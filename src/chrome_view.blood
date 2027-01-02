@@ -51,8 +51,9 @@ priv fn divider(mut v: ui.View<infinitzoom.app.Msg>, key: str) {
 
 pub fn draw(a: infinitzoom.app.App, mut v: ui.View<infinitzoom.app.Msg>) {
     shortcuts(a, mut v)
-    if !a.presenting {
-        let covered = a.face is .Full
+    let buried = a.face is .Card && !infinitzoom.host.draws_over_camera(infinitzoom.host.os())
+    if !a.presenting && !buried {
+        let covered = a.face.fills()
         if !covered { if a.outline { draw_outline(a, mut v) } else { draw_outline_opener(a, mut v) } }
         draw_tools(a, mut v)
         draw_side_tools(a, mut v)
@@ -99,6 +100,7 @@ priv fn shortcuts(a: infinitzoom.app.App, mut v: ui.View<infinitzoom.app.Msg>) {
     v.key(.Char { ch: '2' }, plain, .Face(.Show(.Square)))
     v.key(.Char { ch: '3' }, plain, .Face(.Show(.Side)))
     v.key(.Char { ch: '4' }, plain, .Face(.Show(.Full)))
+    v.key(.Char { ch: '5' }, plain, .Face(.Show(.Card)))
     v.key(.Char { ch: '[' }, plain, .Face(.Grow(false)))
     v.key(.Char { ch: ']' }, plain, .Face(.Grow(true)))
     v.key(.Char { ch: 'v' }, plain, .Face(.NextStyle))

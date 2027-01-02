@@ -1,7 +1,7 @@
 namespace infinitzoom.face
 
 @derive(Copy, Eq, Show, std.Json)
-pub enum Shape { Off, Circle, Square, Side, Full }
+pub enum Shape { Off, Circle, Square, Side, Full, Card }
 
 @derive(Copy, Eq, Show)
 pub enum Control { Brightness, Contrast, Warmth, Color, Smooth, Vignette, Blur, Zoom, Across, Up, Size, Corners, Outline }
@@ -13,6 +13,7 @@ pub enum Order {
     NextStyle
     Tune { control: Control, value: f64 }
     Grow(bool)
+    CardSize(f64)
     Mirror
     Blur
     Panel
@@ -41,6 +42,9 @@ pub struct Settings {
     pub corners: f64 = 0.2
     pub outline: f64 = 3.0
     pub mirrored: bool = true
+    pub card_x: f64 = 0.72
+    pub card_y: f64 = 0.5
+    pub card_size: f64 = 0.5
 }
 
 pub struct Style { pub name: str, pub tone: Tone }
@@ -54,6 +58,11 @@ priv const MIRROR_CODE: u64 = 60
 priv const BLUR_CODE: u64 = 61
 priv const PANEL_CODE: u64 = 62
 priv const RESET_CODE: u64 = 63
+priv const CARD_SIZE_CODE: u64 = 64
+priv const CARD_SMALLEST: f64 = 0.2
+priv const CARD_LARGEST: f64 = 0.92
+priv const CARD_STEP: f64 = 0.05
+priv const CARD_MARGIN: f64 = 16.0
 priv const CONTROLS: [Control; 13] = [.Brightness, .Contrast, .Warmth, .Color, .Smooth, .Vignette, .Blur, .Zoom, .Across, .Up, .Size, .Corners, .Outline]
 
 pub fn styles() -> Vec<Style> {
@@ -72,23 +81,25 @@ pub fn styles() -> Vec<Style> {
 pub fn Shape.floats(s: Shape) -> bool { s is .Circle | .Square }
 
 pub fn Shape.next(s: Shape) -> Shape {
-    match s { .Off => Shape.Circle, .Circle => Shape.Square, .Square => Shape.Side, .Side => Shape.Full, .Full => Shape.Circle }
+    match s { .Off => Shape.Circle, .Circle => Shape.Square, .Square => Shape.Side, .Side => Shape.Full, .Full => Shape.Card, .Card => Shape.Circle }
 }
 
+pub fn Shape.fills(s: Shape) -> bool { s is .Full | .Card }
+
 pub fn Shape.code(s: Shape) -> u64 {
-    match s { .Off => 0, .Circle => 1, .Square => 2, .Side => 3, .Full => 4 }
+    match s { .Off => 0, .Circle => 1, .Square => 2, .Side => 3, .Full => 4, .Card => 5 }
 }
 
 pub fn Shape.label(s: Shape) -> str {
-    match s { .Off => "off", .Circle => "circle", .Square => "square", .Side => "side", .Full => "full screen" }
+    match s { .Off => "off", .Circle => "circle", .Square => "square", .Side => "side", .Full => "full screen", .Card => "full screen with card" }
 }
 
 pub fn Settings.asked(s: Settings, now: Shape, wanted: Shape) -> Shape {
-    if now is .Full && wanted is .Full { s.home } else { wanted }
+    if now == wanted && wanted.fills() { s.home } else { wanted }
 }
 
 pub fn Settings.shown(s: Settings, shape: Shape) -> Settings {
-    if shape is .Off | .Full { s } else { Settings { home: shape, ..s } }
+    if shape is .Off | .Full | .Card { s } else { Settings { home: shape, ..s } }
 }
 
 pub fn Control.range(c: Control) -> (f64, f64) {
@@ -141,9 +152,47 @@ pub fn Settings.tuned(s: Settings, c: Control, value: f64) -> Settings {
 }
 
 pub fn Settings.settled(s: Settings) -> Settings {
-    let safe = Settings { home: if s.home is .Off | .Full { Shape.Circle } else { s.home }, mirrored: s.mirrored }
+    let safe = Settings { home: if s.home is .Off | .Full | .Card { Shape.Circle } else { s.home }, mirrored: s.mirrored }
     for c in CONTROLS { safe = safe.tuned(c, s.value(c)) }
-    safe
+    safe.carded(s.card_x, s.card_y, s.card_size)
+}
+
+priv fn kept(value: f64, low: f64, high: f64, otherwise: f64) -> f64 {
+    if std.f64.is_finite(value) { std.num.clamp<f64>(value, low, high) } else { otherwise }
+}
+
+priv fn Settings.carded(s: Settings, x: f64, y: f64, size: f64) -> Settings {
+    Settings { card_x: kept(x, 0.0, 1.0, s.card_x), card_y: kept(y, 0.0, 1.0, s.card_y), card_size: kept(size, CARD_SMALLEST, CARD_LARGEST, s.card_size), ..s }
+}
+
+pub fn Settings.sized(s: Settings, size: f64) -> Settings { s.carded(s.card_x, s.card_y, size) }
+
+priv fn centred(at: f64, room: f64, side: f64) -> f64 {
+    let low = CARD_MARGIN + side / 2.0
+    if low * 2.0 >= room { return room / 2.0 }
+    std.num.clamp<f64>(at, low, room - low)
+}
+
+pub fn Settings.placed(s: Settings, room_w: f64, room_h: f64, card_w: f64, card_h: f64) -> infinitzoom.camera.Area {
+    let wide = std.num.max<f64>(card_w, 1.0)
+    let tall = std.num.max<f64>(card_h, 1.0)
+    let fit = std.num.min<f64>(room_w * s.card_size / wide, room_h * s.card_size / tall)
+    let w = wide * fit
+    let h = tall * fit
+    infinitzoom.camera.Area { x: centred(s.card_x * room_w, room_w, w) - w / 2.0, y: centred(s.card_y * room_h, room_h, h) - h / 2.0, w, h }
+}
+
+pub fn Settings.dragged(s: Settings, grip: u64, dx: f64, dy: f64, room_w: f64, room_h: f64, held: infinitzoom.camera.Area) -> Settings {
+    if room_w <= 0.0 || room_h <= 0.0 || held.w <= 0.0 || held.h <= 0.0 { return s }
+    if grip == 0 {
+        let x = centred(held.center_x() + dx, room_w, held.w)
+        let y = centred(held.center_y() + dy, room_h, held.h)
+        return s.carded(x / room_w, y / room_h, s.card_size)
+    }
+    let out_x: f64 = if grip == 1 || grip == 3 { -1.0 } else { 1.0 }
+    let out_y: f64 = if grip == 1 || grip == 2 { -1.0 } else { 1.0 }
+    let pull = (out_x * dx * held.w + out_y * dy * held.h) / (held.w * held.w + held.h * held.h)
+    s.carded(held.center_x() / room_w, held.center_y() / room_h, s.card_size * (1.0 + pull * 2.0))
 }
 
 pub fn Settings.style(s: Settings) -> Option<u64> {
@@ -164,6 +213,10 @@ pub fn Settings.next_style(s: Settings) -> Settings {
 
 pub fn Settings.style_name(s: Settings) -> str {
     if s.style() is .Some(i) { styles()[i].name.clone() } else { "Custom" }
+}
+
+pub fn Settings.card_grown(s: Settings, bigger: bool) -> Settings {
+    s.sized(s.card_size + if bigger { CARD_STEP } else { -CARD_STEP })
 }
 
 pub fn Settings.grown(s: Settings, bigger: bool) -> Settings {
@@ -188,6 +241,8 @@ pub fn read(code: u64, value: f64) -> Option<Order> {
         2 => return .Some(.Show(.Square))
         3 => return .Some(.Show(.Side))
         4 => return .Some(.Show(.Full))
+        5 => return .Some(.Show(.Card))
+        64 => return .Some(.CardSize(value))
         60 => return .Some(.Mirror)
         61 => return .Some(.Blur)
         62 => return .Some(.Panel)
@@ -211,6 +266,7 @@ pub fn menu_on(on: std.os.Os, s: Settings, shape: Shape, panel_open: bool) -> st
         item(2, "Square", shape is .Square, "2"),
         item(3, "Side panel", shape is .Side, "3"),
         item(4, "Full screen", shape is .Full, "4"),
+        item(5, "Full screen with card", shape is .Card, "5"),
         "line",
         "open\tLook: ${s.style_name()}",
     ]
@@ -235,7 +291,12 @@ priv fn slider(s: Settings, c: Control, label: str, usable: bool) -> str {
 pub fn panel(s: Settings, shape: Shape) -> str { panel_on(infinitzoom.host.os(), s, shape) }
 
 pub fn panel_on(on: std.os.Os, s: Settings, shape: Shape) -> str {
-    let rows: Vec<str> = ["head\tLook"]
+    let rows: Vec<str> = []
+    if shape is .Card {
+        rows.push("head\tCard: drag to place it")
+        rows.push("slider\t$CARD_SIZE_CODE\tSize\t$CARD_SMALLEST\t$CARD_LARGEST\t${s.card_size}\t1")
+    }
+    rows.push("head\tLook")
     let all = styles()
     for i in 0..all.len() { rows.push("choice\t${STYLE_CODES + i}\t${all[i].name}\t${flag(s.style() == .Some(i))}") }
     rows.push(slider(s, .Brightness, "Brightness", true))
@@ -247,7 +308,7 @@ pub fn panel_on(on: std.os.Os, s: Settings, shape: Shape) -> str {
     if infinitzoom.host.finds_people(on) { rows.push(slider(s, .Blur, "Blur background", true)) }
     rows.push("head\tFraming")
     rows.push(slider(s, .Zoom, "Zoom", true))
-    rows.push(slider(s, .Across, "Left and right", s.zoom > 1.01 || !(shape is .Full)))
+    rows.push(slider(s, .Across, "Left and right", s.zoom > 1.01 || !shape.fills()))
     rows.push(slider(s, .Up, "Up and down", s.zoom > 1.01))
     rows.push("switch\t$MIRROR_CODE\tMirror\t${flag(s.mirrored)}")
     if shape.floats() {
@@ -256,6 +317,7 @@ pub fn panel_on(on: std.os.Os, s: Settings, shape: Shape) -> str {
         if shape is .Square { rows.push(slider(s, .Corners, "Round corners", true)) }
         rows.push(slider(s, .Outline, "Outline", true))
     }
+    if shape is .Card { rows.push(slider(s, .Outline, "Card outline", true)) }
     rows.push("button\t$RESET_CODE\tReset everything")
     std.text.join(rows, "\n")
 }

@@ -3,7 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-static const double TRAIL_SECONDS = 0.35, SPOT_RADIUS = 150, PEN_WIDTH = 5, CAMERA_MARGIN = 28, TOOLBAR_ROOM = 86, GLIDE_SECONDS = 0.45;
+static const double TRAIL_SECONDS = 0.35, SPOT_RADIUS = 150, PEN_WIDTH = 5, CAMERA_MARGIN = 28, TOOLBAR_ROOM = 86, GLIDE_SECONDS = 0.45, CORNER_REACH = 22;
 static const int LARGEST_CAMERA = 1280;
 
 typedef struct {
@@ -34,6 +34,9 @@ static struct {
     Point spot;
     IZRect from;
     double glide_at;
+    IZRect window, window_from;
+    double window_radius, window_at, inset_x, inset_y;
+    uint64_t grip;
     IZGrade grade;
     IZImage shown;
 } g = {.zoom = 1, .scale = 1, .spot = {1, 1}, .grade = {.v = {[GRADE_ZOOM] = 1, [GRADE_SIZE] = 0.26, [GRADE_CORNERS] = 0.2, [GRADE_OUTLINE] = 3, [GRADE_MIRROR] = 1}}};
@@ -75,7 +78,7 @@ static double along(double spot, double from, double room, double side) {
 
 static IZRect camera_target(void) {
     IZRect room = camera_room();
-    if (g.layout == CAMERA_FULL) return room;
+    if (g.layout == CAMERA_FULL || g.layout == CAMERA_CARD) return room;
     if (g.layout == CAMERA_SIDE) {
         double w = round(room.w * 0.28);
         return (IZRect){room.x + room.w - w, room.y, w, room.h};
@@ -92,6 +95,49 @@ static IZRect camera_now(void) {
     double part = 1 - pow(1 - glide(), 4);
     if (part >= 1) return to;
     return (IZRect){g.from.x + (to.x - g.from.x) * part, g.from.y + (to.y - g.from.y) * part, g.from.w + (to.w - g.from.w) * part, g.from.h + (to.h - g.from.h) * part};
+}
+
+static double eased(double since) {
+    double part = since > 0 ? between((iz_now() - since) / GLIDE_SECONDS, 0, 1) : 1;
+    return 1 - pow(1 - part, 4);
+}
+
+static IZRect hole_now(void) {
+    IZRect to = g.window, from = g.window_from;
+    double part = eased(g.window_at);
+    IZRect r = part >= 1 ? to : (IZRect){from.x + (to.x - from.x) * part, from.y + (to.y - from.y) * part, from.w + (to.w - from.w) * part, from.h + (to.h - from.h) * part};
+    r.x += g.inset_x;
+    r.y += g.inset_y;
+    return r;
+}
+
+IZRect iz_camera_hole(void) {
+    hold();
+    IZRect r = g.layout == CAMERA_CARD ? hole_now() : (IZRect){0};
+    let_go();
+    return r;
+}
+
+void iz_camera_window(double x, double y, double w, double h, double radius, uint64_t glide) {
+    hold();
+    IZRect from = hole_now();
+    from.x -= g.inset_x;
+    from.y -= g.inset_y;
+    if (g.window.w <= 0) from = (IZRect){x + w / 2, y + h / 2, 0, 0};
+    g.window = (IZRect){x, y, w, h};
+    g.window_from = from;
+    g.window_radius = radius;
+    g.window_at = glide ? iz_now() : 0;
+    changed();
+}
+
+void iz_overlay_inset(double x, double y) {
+    hold();
+    bool same = g.inset_x == x && g.inset_y == y;
+    g.inset_x = x;
+    g.inset_y = y;
+    if (same) let_go();
+    else changed();
 }
 
 IZRect iz_camera_place(void) {
@@ -115,6 +161,7 @@ void iz_camera(uint64_t layout) {
         g.glide_at = iz_now();
     }
     g.layout = layout;
+    if (layout != CAMERA_CARD) g.window = g.window_from = (IZRect){0};
     changed();
     iz_camera_wanted(layout);
 }
@@ -162,16 +209,50 @@ static double outside_rounded(double x, double y, IZRect r, double radius) {
     return hypot(most(dx, 0), most(dy, 0)) + least(most(dx, dy), 0) - radius;
 }
 
+static uint64_t corner_at(double x, double y) {
+    IZRect hole = hole_now();
+    if (hole.w <= 0) return 0;
+    bool left = fabs(x - hole.x) <= CORNER_REACH, right = fabs(x - hole.x - hole.w) <= CORNER_REACH;
+    bool top = fabs(y - hole.y) <= CORNER_REACH, bottom = fabs(y - hole.y - hole.h) <= CORNER_REACH;
+    if (!(left || right) || !(top || bottom)) return 0;
+    return top ? (left ? 1 : 2) : (left ? 3 : 4);
+}
+
+static bool in_hole(double x, double y) {
+    IZRect hole = hole_now();
+    return hole.w > 0 && outside_rounded(x, y, hole, least(g.window_radius, least(hole.w, hole.h) / 2)) <= 0;
+}
+
 bool iz_camera_hit(double x, double y) {
     hold();
     IZRect r = camera_now();
     bool hit = g.layout != CAMERA_OFF && outside_rounded(x, y, r, corner_radius(r)) <= 0;
+    if (hit && g.layout == CAMERA_CARD) hit = corner_at(x, y) != 0 || !in_hole(x, y);
     let_go();
     return hit;
 }
 
+uint64_t iz_camera_grip(double x, double y) {
+    hold();
+    uint64_t grip = g.layout == CAMERA_CARD ? corner_at(x, y) : 0;
+    let_go();
+    return grip;
+}
+
+void iz_camera_press(double x, double y) {
+    hold();
+    g.grip = g.layout == CAMERA_CARD ? corner_at(x, y) : 0;
+    let_go();
+}
+
 void iz_camera_drag(double dx, double dy) {
     hold();
+    if (g.layout == CAMERA_CARD) {
+        uint64_t grip = g.grip;
+        let_go();
+        iz_emit_at(IZ_CARD_DRAGGED, grip, dx, dy, 0, "");
+        return;
+    }
     if (!floats(g.layout)) {
         let_go();
         return;
@@ -301,7 +382,7 @@ uint64_t iz_ink_clear(void) {
 
 bool iz_overlay_moves(void) {
     hold();
-    bool moves = g.tool == TOOL_LASER || g.tool == TOOL_SPOTLIGHT || (g.layout != CAMERA_OFF && glide() < 1);
+    bool moves = g.tool == TOOL_LASER || g.tool == TOOL_SPOTLIGHT || (g.layout != CAMERA_OFF && glide() < 1) || (g.layout == CAMERA_CARD && eased(g.window_at) < 1);
     let_go();
     return moves;
 }
@@ -442,13 +523,21 @@ static void paint_camera(const IZCanvas *c) {
     IZRect r = camera_now();
     double radius = corner_radius(r), line = floats(g.layout) ? g.grade.v[GRADE_OUTLINE] : 0;
     Box all = box_of(c, r.x, r.y, r.x + r.w, r.y + r.h);
+    IZRect hole = g.layout == CAMERA_CARD ? hole_now() : (IZRect){0};
+    double rounded = least(g.window_radius, least(hole.w, hole.h) / 2), rim = hole.w > 0 ? g.grade.v[GRADE_OUTLINE] : 0;
     for (int y = all.top; y < all.bottom; y++) {
         for (int x = all.left; x < all.right; x++) {
             double px = point_x(c, x), py = point_y(c, y), out = radius > 0 ? outside_rounded(px, py, r, radius) : -1000;
             double in = between(0.5 - out * c->scale, 0, 1);
+            double beyond = 1000;
+            if (hole.w > 0) {
+                beyond = outside_rounded(px, py, hole, rounded);
+                in *= between(0.5 + beyond * c->scale, 0, 1);
+            }
             if (in <= 0) continue;
             uint8_t *p = pixel(c, x, y);
             blend(p, camera_color(px, py, r), in);
+            if (rim > 0 && beyond <= rim) blend(p, 0xF2F2F2, 0.9 * in * between((rim - beyond) * c->scale + 0.5, 0, 1));
             if (line > 0) blend(p, 0xF2F2F2, 0.9 * in * between((out + line) * c->scale + 0.5, 0, 1));
         }
     }

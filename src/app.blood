@@ -26,6 +26,7 @@ pub const TEXT_PICTURE_SCALE: f64 = 1.5
 priv const ZOOM_REST_NS: u64 = 180_000_000
 priv const VIDEO_SLOT: u32 = 1
 priv const PAGE_LIVE_ZOOM: f64 = 0.35
+priv const CARD_LIVE_ZOOM: f64 = 0.1
 pub const CARD_RADIUS: f64 = 10.0
 priv const SOURCE_ROOM: f64 = 640.0
 priv const RENDER_DELAY_NS: u64 = 250_000_000
@@ -237,6 +238,7 @@ pub struct App {
     pub look: infinitzoom.face.Settings = infinitzoom.face.Settings {}
     pub look_open: bool = false
     priv look_save_at: Option<u64> = .None
+    pub card_window: infinitzoom.camera.Area = infinitzoom.camera.Area { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
     pub tape: Tape = .Idle
     pub streaming: bool = false
     pub live_open: bool = false
@@ -320,6 +322,43 @@ pub fn App.viewport(a: App) -> infinitzoom.camera.Viewport {
         right: 76.0 + beside + a.ask_room()
         bottom: 100.0 + STATUS_H
     }
+}
+
+pub fn App.framed(a: App, area: infinitzoom.camera.Area) -> infinitzoom.camera.Camera {
+    if !(a.face is .Card) { return infinitzoom.camera.framing(area, a.viewport()) }
+    let r = a.look.placed(a.window_w, a.window_h, area.w, area.h)
+    let room = infinitzoom.camera.Viewport { w: a.window_w, h: a.window_h, left: r.x, top: r.y, right: a.window_w - r.x - r.w, bottom: a.window_h - r.y - r.h }
+    infinitzoom.camera.framing(area, room)
+}
+
+priv fn App.card_area(a: App) -> infinitzoom.camera.Area {
+    if a.heading_to() is .Some(id) { if a.board.item(id) is .Some(item) { return item.area } }
+    a.board.extent() ?? infinitzoom.camera.Area { x: 0.0, y: 0.0, w: 16.0, h: 9.0 }
+}
+
+pub fn App.sync_card_window(mut a: App, glide: bool) needs { infinitzoom.stage.Stage } {
+    if !(a.face is .Card) { return }
+    let area = a.card_area()
+    let r = if a.board.items.is_empty() { infinitzoom.camera.Area {} } else { a.look.placed(a.window_w, a.window_h, area.w, area.h) }
+    if r == a.card_window { return }
+    a.card_window = r
+    infinitzoom.stage.Stage.camera_window(r.x, r.y, r.w, r.h, CARD_RADIUS * a.framed(area).zoom, if glide { 1 } else { 0 })
+}
+
+priv fn App.settle_on_card(mut a: App) needs { infinitzoom.stage.Stage } {
+    let flying = a.journey is .Some(_)
+    a.camera = a.framed(a.card_area())
+    if flying { a.land() }
+    a.camera_moved()
+    a.sync_card_window(false)
+}
+
+priv fn App.drag_card(mut a: App, grip: u64, dx: f64, dy: f64) needs { infinitzoom.stage.Stage } {
+    if !(a.face is .Card) { return }
+    a.look = a.look.dragged(grip, dx, dy, a.window_w, a.window_h, a.card_window)
+    a.look_save_at = .Some(a.now_ns + SAVE_DELAY_NS)
+    if grip > 0 { a.sync_look_panel() }
+    a.settle_on_card()
 }
 
 pub fn App.active(a: App) -> bool {
@@ -570,7 +609,7 @@ priv fn App.enter_board(mut a: App) needs { std.sys.Fs } {
     a.name_field.set(a.board.name)
     a.goal_field.set(a.board.goal)
     a.panel = .Closed
-    a.camera = if a.board.extent() is .Some(all) { infinitzoom.camera.framing(all, a.viewport()) } else { infinitzoom.camera.Camera {} }
+    a.camera = if a.board.extent() is .Some(all) { a.framed(all) } else { infinitzoom.camera.Camera {} }
     a.changed = true
 }
 
@@ -679,7 +718,7 @@ priv fn App.wake_page(a: App, id: u64) needs { infinitzoom.stage.Stage } {
 
 pub fn App.fly_to(mut a: App, id: u64) needs { infinitzoom.stage.Stage } {
     let .Some(item) = a.board.item(id) else { return }
-    a.depart(infinitzoom.camera.framing(item.area, a.viewport()), .Some(id))
+    a.depart(a.framed(item.area), .Some(id))
 }
 
 pub fn App.show_whole(mut a: App) needs { infinitzoom.stage.Stage } {
@@ -689,7 +728,7 @@ pub fn App.show_whole(mut a: App) needs { infinitzoom.stage.Stage } {
 }
 
 pub fn App.overview(mut a: App) needs { infinitzoom.stage.Stage } {
-    let to = if a.board.extent() is .Some(all) { infinitzoom.camera.framing(all, a.viewport()) } else { infinitzoom.camera.Camera {} }
+    let to = if a.board.extent() is .Some(all) { a.framed(all) } else { infinitzoom.camera.Camera {} }
     a.depart(to, .None)
 }
 
@@ -710,11 +749,13 @@ priv fn App.land(mut a: App) needs { infinitzoom.stage.Stage } {
 }
 
 priv fn App.go_live(mut a: App, id: u64) needs { infinitzoom.stage.Stage } {
-    if a.camera.zoom < PAGE_LIVE_ZOOM { return }
+    if a.camera.zoom < a.live_zoom() { return }
     a.wake_page(id)
     a.live_page = .Some(id)
     a.place_natives()
 }
+
+priv fn App.live_zoom(a: App) -> f64 { if a.face is .Card { CARD_LIVE_ZOOM } else { PAGE_LIVE_ZOOM } }
 
 priv fn App.start_video(mut a: App, id: u64) needs { infinitzoom.stage.Stage } {
     let same = if a.playing is .Some(p) { p.item == id } else { false }
@@ -777,13 +818,20 @@ priv fn App.pick(mut a: App, mark: Mark) needs { infinitzoom.stage.Stage } {
 
 pub fn App.show_face(mut a: App, face: infinitzoom.face.Shape) needs { infinitzoom.stage.Stage } {
     let was_side = a.face is .Side
+    let was_card = a.face is .Card
     a.face = face
+    a.card_window = infinitzoom.camera.Area { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
     a.look = a.look.shown(face)
     a.look_save_at = .Some(a.now_ns + SAVE_DELAY_NS)
     infinitzoom.stage.Stage.camera(face.code())
     if face is .Off { a.look_open = false; infinitzoom.stage.Stage.controls_hide() }
     a.sync_look_panel()
-    if was_side != (face is .Side) { a.reframe() }
+    if face is .Card && !was_card && a.focus is .None {
+        let first = if a.selected is .Some(_) { a.selected } else { a.board.step_from(.None, true) }
+        if first is .Some(id) { a.fly_to(id) }
+    } else if was_side != (face is .Side) || was_card != (face is .Card) {
+        a.reframe()
+    }
 }
 
 pub fn App.wake_face(mut a: App) needs { infinitzoom.stage.Stage } {
@@ -818,10 +866,16 @@ priv fn App.direct_face(mut a: App, order: infinitzoom.face.Order) needs { infin
             a.tell("Camera look: ${a.look.style_name()}")
         }
         .Tune { control, value } => a.set_look(a.look.tuned(control, value))
-        .Grow(bigger) => if a.face.floats() { a.set_look(a.look.grown(bigger)) }
+        .Grow(bigger) => if a.face.floats() {
+            a.set_look(a.look.grown(bigger))
+        } else if a.face is .Card {
+            a.set_look(a.look.card_grown(bigger))
+            a.settle_on_card()
+        }
+        .CardSize(size) => { a.set_look(a.look.sized(size)); if a.face is .Card { a.settle_on_card() } }
         .Mirror => a.set_look(a.look.flipped())
         .Blur => if !(a.face is .Off) && infinitzoom.host.finds_people(infinitzoom.host.os()) { a.set_look(a.look.blur_switched()) }
-        .Reset => a.set_look(a.look.fresh())
+        .Reset => { a.set_look(a.look.fresh()); if a.face is .Card { a.settle_on_card() } }
     }
 }
 
@@ -1013,7 +1067,7 @@ priv fn App.start_take(mut a: App, stream: str) needs { infinitzoom.stage.Stage 
             a.journey = .None
             a.focus = .Some(id)
             a.selected = .Some(id)
-            a.camera = infinitzoom.camera.framing(item.area, a.viewport())
+            a.camera = a.framed(item.area)
             a.wake_page(id)
             a.camera_moved()
         }
@@ -1148,6 +1202,7 @@ priv fn App.punch_in(mut a: App) needs { infinitzoom.stage.Stage } {
 pub fn App.free_room(a: App, item: infinitzoom.board.Item) -> infinitzoom.camera.Area {
     let covered = !(a.panel is .Closed) || a.question is .Some(_) || a.face is .Full
     if covered { return infinitzoom.camera.Area { x: 0.0, y: 0.0, w: 0.0, h: 0.0 } }
+    if a.face is .Card { return a.card_window }
     let notice: f64 = if a.notice is .Some(_) { CHROME_TOP } else { 0.0 }
     if a.presenting { return infinitzoom.camera.Area { x: 0.0, y: notice, w: a.window_w, h: a.window_h - notice } }
     let left: f64 = if a.outline { OUTLINE_W + 24.0 } else { CHROME_LEFT }
@@ -1328,7 +1383,7 @@ pub fn App.gather_beside(mut a: App, path: str, kind: infinitzoom.board.Kind) ->
 
 priv fn App.camera_moved(mut a: App) needs { infinitzoom.stage.Stage } {
     a.changed = true
-    if a.live_page is .Some(id) && a.camera.zoom < PAGE_LIVE_ZOOM {
+    if a.live_page is .Some(id) && a.camera.zoom < a.live_zoom() {
         let _ = a.photograph(id)
         infinitzoom.stage.Stage.page_hide(id)
         a.live_page = .None
@@ -1350,8 +1405,10 @@ pub fn App.resized(mut a: App, w: f64, h: f64) needs { infinitzoom.stage.Stage }
     if a.focus is .Some(id) {
         if a.board.item(id) is .Some(item) {
             if a.journey is .Some(_) { a.land() }
-            a.camera = infinitzoom.camera.framing(item.area, a.viewport())
+            a.camera = a.framed(item.area)
         }
+    } else if a.face is .Card {
+        a.camera = a.framed(a.card_area())
     }
     a.camera_moved()
 }
@@ -1829,6 +1886,7 @@ pub fn App.hear(mut a: App, mut sh: ui.Window, move event: infinitzoom.stage.Eve
             let x: f64 = 0.0
             let y: f64 = 0.0
             infinitzoom.stage.Stage.pointer(mut x, mut y)
+            if a.face is .Card && !a.card_window.contains(x, y) { return }
             a.steer(if zooming { a.camera.zoomed_at(a.viewport(), x, y, std.f64.exp(-dy * 0.01)) } else { a.camera.panned(dx, dy) })
         }
         .ScriptText { item, text } => if a.board.index_of(item) is .Some(i) {
@@ -1849,6 +1907,7 @@ pub fn App.hear(mut a: App, mut sh: ui.Window, move event: infinitzoom.stage.Eve
         .RecordingCancelled => a.recording_over()
         .CameraRefused { why } => { a.show_face(.Off); a.say(why) }
         .CameraNext => a.update(.NextFace)
+        .CardDragged { grip, dx, dy } => a.drag_card(grip, dx, dy)
         .CameraMenu => infinitzoom.stage.Stage.menu(std.bytes.of_str(infinitzoom.face.menu(a.look, a.face, a.look_open)))
         .Chosen { code, value } => if infinitzoom.face.read(code, value) is .Some(order) { a.update(.Face(order)) } else if infinitzoom.content.read(code) is .Some(choice) { a.update(.Create(choice)) } else if infinitzoom.guide.read(code) is .Some(order) { a.guided(order) }
         .Frame => a.changed = true
@@ -2087,7 +2146,7 @@ priv fn App.release(mut a: App, x: f64, y: f64) needs { infinitzoom.stage.Stage 
 }
 
 priv fn App.is_framed(a: App, item: infinitzoom.board.Item) -> bool {
-    let want = infinitzoom.camera.framing(item.area, a.viewport())
+    let want = a.framed(item.area)
     let ratio = a.camera.zoom / want.zoom
     let off = std.f64.abs(a.camera.x - want.x) + std.f64.abs(a.camera.y - want.y)
     ratio > 0.97 && ratio < 1.03 && off * a.camera.zoom < 30.0
@@ -2129,7 +2188,7 @@ priv fn App.escape(mut a: App) needs { infinitzoom.stage.Stage } {
     if a.ask.open && !a.presenting { a.close_ask(); return }
     if !(a.mark is .Off) { a.pick(.Off); a.changed = true; return }
     if a.look_open { a.toggle_look_panel(); return }
-    if a.face is .Full { a.wake_face(); return }
+    if a.face.fills() { a.wake_face(); return }
     if a.source is .Some(_) { a.finish_source(); return }
     if a.focus is .Some(_) { a.overview(); return }
     if a.presenting { a.set_presenting(false); return }
@@ -2262,7 +2321,7 @@ pub fn App.update(mut a: App, move msg: Msg) needs { std.sys.Fs, infinitzoom.sta
         }
         .ToggleRecordPanel => if !(a.tape is .Idle) {
             a.finish_take()
-        } else if a.presenting {
+        } else if a.presenting || a.face.fills() && !infinitzoom.host.draws_over_camera(infinitzoom.host.os()) {
             a.start_recording()
         } else {
             a.live_open = false

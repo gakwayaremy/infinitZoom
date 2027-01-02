@@ -35,8 +35,8 @@ scripts/make-linux.sh
 You need Docker, and the script works from a Mac too. It puts a `.deb`, an `.rpm` and a `.tar.gz` in `dist/linux`, built for the processor you're on. Add `x86_64` or `arm64` to choose one.
 
 ```
-sudo apt install ./dist/linux/infinitzoom_0.0.21_amd64.deb
-sudo dnf install ./dist/linux/infinitzoom-0.0.21-1.x86_64.rpm
+sudo apt install ./dist/linux/infinitzoom_0.0.26_amd64.deb
+sudo dnf install ./dist/linux/infinitzoom-0.0.26-1.x86_64.rpm
 ```
 
 It needs glibc 2.38, so Ubuntu 24.04, Fedora 39 or anything newer. The archive runs from wherever you unpack it, but you have to install GTK 3, WebKitGTK 4.1 and GStreamer yourself. Recording needs an H.264 encoder: `gstreamer1.0-plugins-ugly` on Ubuntu, `gstreamer1-plugin-openh264` on Fedora. On a Wayland desktop the app runs through XWayland.
@@ -156,7 +156,9 @@ A recording that shows at least two cards for ten seconds or more gets a `chapte
 
 "Include other apps" records the whole screen instead, and your camera floats above whatever you're showing. macOS asks for permission the first time, and so do Wayland desktops. You can also skip the recorder and capture the infinitZoom window from OBS, ScreenFlow or a call: the camera, laser and drawings are part of the window.
 
-The camera has four layouts: a circle or a square you can drag, a side panel (the board moves over to make room) and full screen for when you're the main focus. Click it or press C to go through them, or press 1 to 4 to pick one. Pressing 4 again, or Escape, puts it back the way it was.
+The camera has five layouts: a circle or a square you can drag, a side panel (the board moves over to make room), full screen for when you're the main focus, and full screen with card. Click it or press C to go through them, or press 1 to 5 to pick one. Pressing 4 or 5 again, or Escape, puts it back the way it was.
+
+Full screen with card fills the screen with your camera and shows the current card on top of it. Drag the camera to put the card wherever it doesn't cover you, and drag a corner of the card, or press [ and ], to change its size. Arrows, the outline and the list move through your cards in that same spot, each in its own shape. The place and size are remembered. In this layout, clicking the camera does nothing, so press C to move on.
 
 Right-click the camera for its menu. It has the layouts, eight looks, background blur and mirroring. "Adjust look..." opens sliders for light, color, skin smoothing, background blur, framing, size and outline. The menu and the sliders stay out of the app's own recordings, and your settings are kept for next time.
 
@@ -203,8 +205,8 @@ On Linux this needs `gstreamer1.0-plugins-bad`, `gstreamer1.0-libav` and `glib-n
 | X | Clear drawings |
 | Z | Zoom in on the pointer, and back out |
 | C, Shift C | Change the camera layout, camera on or off |
-| 1, 2, 3, 4 | Camera as a circle, square, side panel, full screen |
-| [ and ] | Smaller or bigger camera |
+| 1, 2, 3, 4, 5 | Camera as a circle, square, side panel, full screen, full screen with card |
+| [ and ] | Smaller or bigger camera, or card |
 | V, Shift V | Next camera look, open the look sliders |
 | B | Blur what's behind you |
 | T | Show or hide your script |
