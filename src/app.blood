@@ -110,6 +110,7 @@ pub enum Msg {
     ShowDevices(Option<bool>)
     PickDevice(u64)
     ToggleWholeScreen
+    TogglePointer
     StartRecording
     StopRecording
     ToggleOpener
@@ -872,6 +873,10 @@ priv fn App.direct_face(mut a: App, order: infinitzoom.face.Order) needs { infin
             a.set_look(a.look.card_grown(bigger))
             a.settle_on_card()
         }
+        .CardPrivate => {
+            a.set_look(a.look.card_switched())
+            a.tell(if a.look.card_private { "Only you see the card now. The video gets your camera." } else { "The card is in the video again." })
+        }
         .CardSize(size) => { a.set_look(a.look.sized(size)); if a.face is .Card { a.settle_on_card() } }
         .Mirror => a.set_look(a.look.flipped())
         .Blur => if !(a.face is .Off) && infinitzoom.host.finds_people(infinitzoom.host.os()) { a.set_look(a.look.blur_switched()) }
@@ -1073,7 +1078,7 @@ priv fn App.start_take(mut a: App, stream: str) needs { infinitzoom.stage.Stage 
         }
     }
     let path = infinitzoom.stage.recording_path(a.board.name)
-    infinitzoom.stage.Stage.record_start(std.bytes.of_str(path), std.bytes.of_str(stream), if a.whole_screen { 1 } else { 0 }, if a.microphone { 1 } else { 0 })
+    infinitzoom.stage.Stage.record_start(std.bytes.of_str(path), std.bytes.of_str(stream), if a.whole_screen { 1 } else { 0 }, if a.microphone { 1 } else { 0 }, if a.look.pointer_hidden { 0 } else { 1 })
 }
 
 priv fn App.hold_video(mut a: App) needs { infinitzoom.stage.Stage } {
@@ -2331,6 +2336,7 @@ pub fn App.update(mut a: App, move msg: Msg) needs { std.sys.Fs, infinitzoom.sta
         }
         .ToggleMicrophone => a.microphone = !a.microphone
         .ToggleWholeScreen => a.whole_screen = !a.whole_screen
+        .TogglePointer => a.set_look(a.look.pointer_switched())
         .StartRecording => a.start_recording()
         .StopRecording => a.finish_take()
         .ToggleOpener => a.toggle_bookend(false)

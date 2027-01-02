@@ -3,7 +3,7 @@ title: Record
 ---
 ![The record panel](media/record.png)
 
-Press R or click **Record**. Choose your camera, microphone and whether to include other apps, then start. After a three second count the board goes full screen and records itself, with the sound of the videos you play.
+Press R or click **Record**. Choose your camera and microphone, whether the mouse pointer shows and whether to include other apps, then start. After a three second count the board goes full screen and records itself, with the sound of the videos you play.
 
 Recordings are MP4 files in `Movies/infinitZoom` on a Mac, or `Videos/infinitZoom` on Linux and Windows.
 
@@ -29,7 +29,11 @@ A recording that shows at least two cards for ten seconds or more gets a `chapte
 
 ## Camera
 
-The camera can be a circle or a square you drag, a side panel, or full screen. Press C to go through them, or 1 to 4 to pick one. Right-click it for looks, mirroring and, on a Mac, background blur.
+The camera can be a circle or a square you drag, a side panel, full screen, or full screen with the current card on top. Press C to go through them, or 1 to 5 to pick one. Right-click it for looks, mirroring and, on a Mac, background blur.
+
+## A card only you see
+
+With the camera in full screen with card, right-click it and turn on **Card only you see**. The card stays in front of you, with a blue edge, while the recording or stream gets just your camera.
 
 ## Include other apps
 

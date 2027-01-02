@@ -52,7 +52,7 @@ pub extern service Stage {
     fn controls_show(rows: [u8]) = "iz_controls_show"
     fn controls_hide() = "iz_controls_hide"
     fn recording_path(name: [u8], mut out: [u8]) -> u64 = "iz_recording_path"
-    fn record_start(path: [u8], stream: [u8], whole: u64, mic: u64) = "iz_record_start"
+    fn record_start(path: [u8], stream: [u8], whole: u64, mic: u64, pointer: u64) = "iz_record_start"
     fn record_stop() = "iz_record_stop"
     fn record_settle() = "iz_record_settle"
     fn record_pause() = "iz_record_pause"

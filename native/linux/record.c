@@ -14,7 +14,7 @@ static const int FRAMES = 30;
 static struct {
     GstElement *line;
     guint timer;
-    bool whole, mic, announced;
+    bool whole, mic, pointer, announced;
     char *file, *url, *piece;
     guint give_up;
     int screen_fd;
@@ -68,8 +68,8 @@ static GstPadProbeReturn paint_frame(GstPad *pad, GstPadProbeInfo *probe, gpoint
     GstCaps *caps = gst_pad_get_current_caps(pad);
     GstBuffer *buffer = gst_buffer_make_writable(GST_PAD_PROBE_INFO_BUFFER(probe));
     GST_PAD_PROBE_INFO_DATA(probe) = buffer;
-    if (caps && !g.whole && gst_video_info_from_caps(&info, caps) && gst_video_frame_map(&frame, &info, buffer, GST_MAP_READWRITE)) {
-        IZCanvas canvas = {.bytes = GST_VIDEO_FRAME_PLANE_DATA(&frame, 0), .w = info.width, .h = info.height, .stride = GST_VIDEO_FRAME_PLANE_STRIDE(&frame, 0), .scale = iz_scale()};
+    if (caps && (!g.whole || iz_overlay_hides_card()) && gst_video_info_from_caps(&info, caps) && gst_video_frame_map(&frame, &info, buffer, GST_MAP_READWRITE)) {
+        IZCanvas canvas = {.bytes = GST_VIDEO_FRAME_PLANE_DATA(&frame, 0), .w = info.width, .h = info.height, .stride = GST_VIDEO_FRAME_PLANE_STRIDE(&frame, 0), .scale = iz_scale(), .filmed = true};
         iz_overlay_paint(&canvas);
         gst_video_frame_unmap(&frame);
     }
@@ -143,9 +143,10 @@ static gboolean hear_line(GstBus *bus, GstMessage *message, gpointer data) {
 
 static char *picture_source(void) {
     if (g.whole && g.screen_fd >= 0) return iz_format("pipewiresrc fd=%d path=%u do-timestamp=true keepalive-time=100", dup(g.screen_fd), g.screen_node);
-    if (!g.whole) return iz_format("ximagesrc xid=%lu use-damage=false show-pointer=true", (unsigned long)iz_board());
+    const char *pointer = g.pointer ? "true" : "false";
+    if (!g.whole) return iz_format("ximagesrc xid=%lu use-damage=false show-pointer=%s", (unsigned long)iz_board(), pointer);
     GdkRectangle r = iz_screen_area(false);
-    return iz_format("ximagesrc use-damage=false show-pointer=true startx=%d starty=%d endx=%d endy=%d", r.x, r.y, r.x + r.width - 1, r.y + r.height - 1);
+    return iz_format("ximagesrc use-damage=false show-pointer=%s startx=%d starty=%d endx=%d endy=%d", pointer, r.x, r.y, r.x + r.width - 1, r.y + r.height - 1);
 }
 
 // The picked microphone while it is plugged in, and otherwise the system's own.
@@ -253,7 +254,7 @@ static void roll(const char *file) {
     if (live() && (!iz_has_element("rtmp2sink") || !iz_has_element("flvmux") || !sound_encoder())) iz_reel_fail("Going live needs GStreamer's \"bad\" and \"libav\" plugins. Install them, then try again.");
     else if (!video_encoder() || !iz_has_element("mp4mux")) iz_reel_fail("Recording needs GStreamer's \"good\" and \"ugly\" plugins. Install them, then record again.");
     else if (g.mic && !can_hear("pulsesrc")) iz_reel_fail("The microphone couldn't be opened. Connect one, or record without sound.");
-    else if (g.whole && iz_session_is_wayland() && g.screen_fd < 0) iz_portal_open(screen_ready, iz_reel_fail);
+    else if (g.whole && iz_session_is_wayland() && g.screen_fd < 0) iz_portal_open(g.pointer, screen_ready, iz_reel_fail);
     else start_line();
 }
 
@@ -430,6 +431,7 @@ static void start_now(IZAsk *with) {
     if (iz_reel_open()) return;
     g.whole = with->flag & 1;
     g.mic = with->flag & 2;
+    g.pointer = with->flag & 4;
     if (g.whole) iz_overlay_whole_screen(true);
     g_free(g.url);
     g.url = g_strdup(with->two);
@@ -438,9 +440,9 @@ static void start_now(IZAsk *with) {
     iz_reel_begin(&PORT, with->one, live());
 }
 
-void iz_record_start(const uint8_t *path, size_t len, const uint8_t *stream, size_t stream_len, uint64_t whole, uint64_t mic) {
+void iz_record_start(const uint8_t *path, size_t len, const uint8_t *stream, size_t stream_len, uint64_t whole, uint64_t mic, uint64_t pointer) {
     atomic_store(&g.open, true);
-    iz_ask(start_now, (IZAsk){.one = iz_text(path, len), .two = iz_text(stream, stream_len), .flag = (whole ? 1u : 0u) | (mic ? 2u : 0u)});
+    iz_ask(start_now, (IZAsk){.one = iz_text(path, len), .two = iz_text(stream, stream_len), .flag = (whole ? 1u : 0u) | (mic ? 2u : 0u) | (pointer ? 4u : 0u)});
 }
 
 static void stop_now(IZAsk *with) {

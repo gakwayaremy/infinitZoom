@@ -114,6 +114,7 @@ enum {
     GRADE_CORNERS,
     GRADE_OUTLINE,
     GRADE_MIRROR,
+    GRADE_CARD_PRIVATE,
     GRADE_COUNT
 };
 
@@ -132,6 +133,7 @@ typedef struct {
     uint8_t *bytes;
     int w, h, stride;
     double scale, x, y;
+    bool filmed;
 } IZCanvas;
 
 void iz_overlay_room(double w, double h, double scale, bool whole);
@@ -155,6 +157,7 @@ void iz_camera_drag(double dx, double dy);
 void iz_camera_press(double x, double y);
 uint64_t iz_camera_grip(double x, double y);
 IZRect iz_camera_hole(void);
+bool iz_overlay_hides_card(void);
 void iz_overlay_inset(double x, double y);
 
 void iz_overlay_changed(void);

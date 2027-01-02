@@ -17,7 +17,7 @@ static const LONGLONG TICKS = 10000000;
 
 typedef struct {
     char *file;
-    bool whole, mic;
+    bool whole, mic, pointer;
     volatile LONG stop;
 } Take;
 
@@ -49,7 +49,7 @@ typedef struct {
 } Lens;
 
 static Take *g_take;
-static bool g_whole, g_mic, g_joining;
+static bool g_whole, g_mic, g_pointer, g_joining;
 static UINT_PTR g_timer;
 
 static LONGLONG now_ticks(void) { return (LONGLONG)(iz_now() * (double)TICKS); }
@@ -295,7 +295,11 @@ static bool look(const Lens *lens, const Take *take) {
     if (!exact) PatBlt(lens->sheet, 0, 0, lens->w, lens->h, BLACKNESS);
     bool seen = exact ? BitBlt(lens->sheet, 0, 0, sw, sh, lens->screen, area.left, area.top, SRCCOPY | CAPTUREBLT)
                       : StretchBlt(lens->sheet, shown.left, shown.top, sw, sh, lens->screen, area.left, area.top, w, h, SRCCOPY | CAPTUREBLT);
-    draw_pointer(lens, area, shown);
+    if (iz_overlay_hides_card()) {
+        GdiFlush();
+        iz_overlay_paint(&(IZCanvas){.bytes = lens->bytes, .w = lens->w, .h = lens->h, .stride = lens->w * 4, .scale = 1, .filmed = true});
+    }
+    if (take->pointer) draw_pointer(lens, area, shown);
     GdiFlush();
     return seen;
 }
@@ -428,7 +432,7 @@ static void set_timer(int milliseconds) {
 
 static void roll(const char *file) {
     g_take = malloc(sizeof(Take));
-    *g_take = (Take){.file = strdup(file), .whole = g_whole, .mic = g_mic};
+    *g_take = (Take){.file = strdup(file), .whole = g_whole, .mic = g_mic, .pointer = g_pointer};
     iz_in_background(film, g_take);
 }
 
@@ -586,7 +590,7 @@ static void close_reel(void) {
 
 static const IZReelPort g_port = {iz_bar_show, iz_bar_dress, iz_bar_hide, set_timer, roll, hold, join, close_reel};
 
-void iz_record_start(const uint8_t *path, size_t len, const uint8_t *stream, size_t stream_len, uint64_t whole, uint64_t mic) {
+void iz_record_start(const uint8_t *path, size_t len, const uint8_t *stream, size_t stream_len, uint64_t whole, uint64_t mic, uint64_t pointer) {
     (void)stream;
     if (iz_reel_open()) return;
     if (stream_len) {
@@ -596,6 +600,7 @@ void iz_record_start(const uint8_t *path, size_t len, const uint8_t *stream, siz
     char *file = iz_text(path, len);
     g_whole = whole != 0;
     g_mic = mic != 0;
+    g_pointer = pointer != 0;
     iz_overlay_whole_screen(g_whole);
     iz_reel_begin(&g_port, file, false);
     free(file);

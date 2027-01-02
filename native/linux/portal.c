@@ -13,6 +13,7 @@ static struct {
     void (*refused)(const char *why);
     guint heard;
     int step, asked;
+    bool pointer;
 } g;
 
 static void ask_next(void);
@@ -91,7 +92,7 @@ static void ask_next(void) {
     } else if (g.step == 2) {
         what = "SelectSources";
         g_variant_builder_add(&wishes, "{sv}", "types", g_variant_new_uint32(1));
-        g_variant_builder_add(&wishes, "{sv}", "cursor_mode", g_variant_new_uint32(2));
+        g_variant_builder_add(&wishes, "{sv}", "cursor_mode", g_variant_new_uint32(g.pointer ? 2 : 1));
         with = g_variant_new("(oa{sv})", g.session, &wishes);
     } else {
         what = "Start";
@@ -108,8 +109,9 @@ static void ask_next(void) {
     }
 }
 
-void iz_portal_open(void (*ready)(int fd, uint32_t node), void (*refused)(const char *why)) {
+void iz_portal_open(bool pointer, void (*ready)(int fd, uint32_t node), void (*refused)(const char *why)) {
     iz_portal_close();
+    g.pointer = pointer;
     g.ready = ready;
     g.refused = refused;
     g.bus = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL);

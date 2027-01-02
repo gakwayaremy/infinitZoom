@@ -69,7 +69,7 @@ test "saved settings load again, also from an older file" {
 }
 
 test "the native side gets one number per control and the mirror" {
-    assert infinitzoom.face.Settings {}.numbers().len() == 14
+    assert infinitzoom.face.Settings {}.numbers().len() == 15
     assert infinitzoom.face.Settings {}.flipped().numbers()[13] == 0.0
 }
 
@@ -108,4 +108,30 @@ test "the card's place is saved, repaired when broken and cleared by reset" {
     assert bad.home == .Circle && bad.card_x == 1.0 && bad.card_size == 0.2
     assert s.fresh().card_x == infinitzoom.face.Settings {}.card_x
     assert s.card_grown(true).card_size > s.card_size
+}
+
+test "a private card is offered only with the card, and survives reset and a reload" {
+    let s = infinitzoom.face.Settings {}
+    assert !s.card_private && s.numbers()[14] == 0.0
+    let mine = s.card_switched()
+    assert mine.card_private && mine.numbers()[14] == 1.0
+    assert !mine.card_switched().card_private
+    assert mine.fresh().card_private && mine.settled().card_private
+    assert (std.json.decode<infinitzoom.face.Settings>(std.json.encode(mine)) ?? s) == mine
+    assert infinitzoom.face.menu(mine, .Card, false).contains("item\t65\tCard only you see\t1")
+    assert infinitzoom.face.panel(s, .Card).contains("switch\t65\tCard only you see\t0")
+    for shape in [infinitzoom.face.Shape.Circle, .Square, .Side, .Full] {
+        assert !infinitzoom.face.menu(mine, shape, false).contains("Card only you see")
+        assert !infinitzoom.face.panel(mine, shape).contains("Card only you see")
+    }
+    assert infinitzoom.face.read(65, 0.0) == .Some(.CardPrivate)
+}
+
+test "hiding the pointer is remembered through reset and a reload" {
+    let s = infinitzoom.face.Settings {}
+    assert !s.pointer_hidden
+    let hidden = s.pointer_switched()
+    assert hidden.pointer_hidden && hidden.fresh().pointer_hidden && hidden.settled().pointer_hidden
+    assert !hidden.pointer_switched().pointer_hidden
+    assert (std.json.decode<infinitzoom.face.Settings>(std.json.encode(hidden)) ?? s) == hidden
 }

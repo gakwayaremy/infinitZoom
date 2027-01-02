@@ -35,8 +35,8 @@ scripts/make-linux.sh
 You need Docker, and the script works from a Mac too. It puts a `.deb`, an `.rpm` and a `.tar.gz` in `dist/linux`, built for the processor you're on. Add `x86_64` or `arm64` to choose one.
 
 ```
-sudo apt install ./dist/linux/infinitzoom_0.0.26_amd64.deb
-sudo dnf install ./dist/linux/infinitzoom-0.0.26-1.x86_64.rpm
+sudo apt install ./dist/linux/infinitzoom_0.0.28_amd64.deb
+sudo dnf install ./dist/linux/infinitzoom-0.0.28-1.x86_64.rpm
 ```
 
 It needs glibc 2.38, so Ubuntu 24.04, Fedora 39 or anything newer. The archive runs from wherever you unpack it, but you have to install GTK 3, WebKitGTK 4.1 and GStreamer yourself. Recording needs an H.264 encoder: `gstreamer1.0-plugins-ugly` on Ubuntu, `gstreamer1-plugin-openh264` on Fedora. On a Wayland desktop the app runs through XWayland.
@@ -148,7 +148,7 @@ Agents reach the app through a private socket on your computer that only your us
 
 ## Record it
 
-Press R or click Record. Choose whether to include your camera, your microphone and other apps, then start. After a three-second count the board goes full screen and records itself, with the sound of the videos you play. Small controls float on top and stay out of the video. Recordings are MP4 files in `Movies/infinitZoom`, or `Videos/infinitZoom` on Linux and Windows.
+Press R or click Record. Choose whether to include your camera, your microphone, your mouse pointer and other apps, then start. After a three-second count the board goes full screen and records itself, with the sound of the videos you play. Small controls float on top and stay out of the video. Recordings are MP4 files in `Movies/infinitZoom`, or `Videos/infinitZoom` on Linux and Windows.
 
 Pause with K. If you fluff a line, press J: it throws away everything since the current card came on screen, counts to three and records the card again. When a recording has more than one take, saving it takes a little longer because the takes are joined.
 
@@ -159,6 +159,8 @@ A recording that shows at least two cards for ten seconds or more gets a `chapte
 The camera has five layouts: a circle or a square you can drag, a side panel (the board moves over to make room), full screen for when you're the main focus, and full screen with card. Click it or press C to go through them, or press 1 to 5 to pick one. Pressing 4 or 5 again, or Escape, puts it back the way it was.
 
 Full screen with card fills the screen with your camera and shows the current card on top of it. Drag the camera to put the card wherever it doesn't cover you, and drag a corner of the card, or press [ and ], to change its size. Arrows, the outline and the list move through your cards in that same spot, each in its own shape. The place and size are remembered. In this layout, clicking the camera does nothing, so press C to move on.
+
+If the card is only there to remind you, right-click the camera and turn on "Card only you see". You keep the card, now with a blue edge, and the recording or stream gets just your camera. Your voice and the sound of a playing video are still recorded. Anything you draw or point at while it's on stays out of the video too. The same switch is in the "Adjust look..." panel, and the choice is remembered. Another recorder or a call that shares your screen will still show the card.
 
 Right-click the camera for its menu. It has the layouts, eight looks, background blur and mirroring. "Adjust look..." opens sliders for light, color, skin smoothing, background blur, framing, size and outline. The menu and the sliders stay out of the app's own recordings, and your settings are kept for next time.
 

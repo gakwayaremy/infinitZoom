@@ -14,6 +14,7 @@ pub enum Order {
     Tune { control: Control, value: f64 }
     Grow(bool)
     CardSize(f64)
+    CardPrivate
     Mirror
     Blur
     Panel
@@ -45,6 +46,8 @@ pub struct Settings {
     pub card_x: f64 = 0.72
     pub card_y: f64 = 0.5
     pub card_size: f64 = 0.5
+    pub card_private: bool = false
+    pub pointer_hidden: bool = false
 }
 
 pub struct Style { pub name: str, pub tone: Tone }
@@ -59,6 +62,7 @@ priv const BLUR_CODE: u64 = 61
 priv const PANEL_CODE: u64 = 62
 priv const RESET_CODE: u64 = 63
 priv const CARD_SIZE_CODE: u64 = 64
+priv const CARD_PRIVATE_CODE: u64 = 65
 priv const CARD_SMALLEST: f64 = 0.2
 priv const CARD_LARGEST: f64 = 0.92
 priv const CARD_STEP: f64 = 0.05
@@ -152,7 +156,7 @@ pub fn Settings.tuned(s: Settings, c: Control, value: f64) -> Settings {
 }
 
 pub fn Settings.settled(s: Settings) -> Settings {
-    let safe = Settings { home: if s.home is .Off | .Full | .Card { Shape.Circle } else { s.home }, mirrored: s.mirrored }
+    let safe = Settings { home: if s.home is .Off | .Full | .Card { Shape.Circle } else { s.home }, mirrored: s.mirrored, card_private: s.card_private, pointer_hidden: s.pointer_hidden }
     for c in CONTROLS { safe = safe.tuned(c, s.value(c)) }
     safe.carded(s.card_x, s.card_y, s.card_size)
 }
@@ -224,13 +228,16 @@ pub fn Settings.grown(s: Settings, bigger: bool) -> Settings {
 }
 
 pub fn Settings.blur_switched(s: Settings) -> Settings { Settings { blur: if s.blur > 0.0 { 0.0 } else { BLUR_ON }, ..s } }
+pub fn Settings.card_switched(s: Settings) -> Settings { Settings { card_private: !s.card_private, ..s } }
+pub fn Settings.pointer_switched(s: Settings) -> Settings { Settings { pointer_hidden: !s.pointer_hidden, ..s } }
 pub fn Settings.flipped(s: Settings) -> Settings { Settings { mirrored: !s.mirrored, ..s } }
-pub fn Settings.fresh(s: Settings) -> Settings { Settings { home: s.home } }
+pub fn Settings.fresh(s: Settings) -> Settings { Settings { home: s.home, card_private: s.card_private, pointer_hidden: s.pointer_hidden } }
 
 pub fn Settings.numbers(s: Settings) -> Vec<f64> {
     let all: Vec<f64> = []
     for c in CONTROLS { all.push(s.value(c)) }
     all.push(if s.mirrored { 1.0 } else { 0.0 })
+    all.push(if s.card_private { 1.0 } else { 0.0 })
     all
 }
 
@@ -243,6 +250,7 @@ pub fn read(code: u64, value: f64) -> Option<Order> {
         4 => return .Some(.Show(.Full))
         5 => return .Some(.Show(.Card))
         64 => return .Some(.CardSize(value))
+        65 => return .Some(.CardPrivate)
         60 => return .Some(.Mirror)
         61 => return .Some(.Blur)
         62 => return .Some(.Panel)
@@ -267,9 +275,10 @@ pub fn menu_on(on: std.os.Os, s: Settings, shape: Shape, panel_open: bool) -> st
         item(3, "Side panel", shape is .Side, "3"),
         item(4, "Full screen", shape is .Full, "4"),
         item(5, "Full screen with card", shape is .Card, "5"),
-        "line",
-        "open\tLook: ${s.style_name()}",
     ]
+    if shape is .Card { rows.push(item(CARD_PRIVATE_CODE, "Card only you see", s.card_private, "")) }
+    rows.push("line")
+    rows.push("open\tLook: ${s.style_name()}")
     let all = styles()
     for i in 0..all.len() { rows.push(item(STYLE_CODES + i, all[i].name, s.style() == .Some(i), "")) }
     rows.push("close")
@@ -295,6 +304,7 @@ pub fn panel_on(on: std.os.Os, s: Settings, shape: Shape) -> str {
     if shape is .Card {
         rows.push("head\tCard: drag to place it")
         rows.push("slider\t$CARD_SIZE_CODE\tSize\t$CARD_SMALLEST\t$CARD_LARGEST\t${s.card_size}\t1")
+        rows.push("switch\t$CARD_PRIVATE_CODE\tCard only you see\t${flag(s.card_private)}")
     }
     rows.push("head\tLook")
     let all = styles()

@@ -518,13 +518,31 @@ static uint32_t camera_color(double x, double y, IZRect r) {
     return rgb;
 }
 
+static bool hides_card(void) { return g.layout == CAMERA_CARD && g.grade.v[GRADE_CARD_PRIVATE] > 0.5; }
+
+bool iz_overlay_hides_card(void) {
+    hold();
+    bool hides = hides_card();
+    let_go();
+    return hides;
+}
+
+static void paint_camera_alone(const IZCanvas *c) {
+    IZRect r = {c->x, c->y, c->w / c->scale, c->h / c->scale};
+    for (int y = 0; y < c->h; y++) {
+        for (int x = 0; x < c->w; x++) blend(pixel(c, x, y), camera_color(point_x(c, x), point_y(c, y), r), 1);
+    }
+}
+
 static void paint_camera(const IZCanvas *c) {
     if (g.layout == CAMERA_OFF) return;
     IZRect r = camera_now();
     double radius = corner_radius(r), line = floats(g.layout) ? g.grade.v[GRADE_OUTLINE] : 0;
     Box all = box_of(c, r.x, r.y, r.x + r.w, r.y + r.h);
     IZRect hole = g.layout == CAMERA_CARD ? hole_now() : (IZRect){0};
-    double rounded = least(g.window_radius, least(hole.w, hole.h) / 2), rim = hole.w > 0 ? g.grade.v[GRADE_OUTLINE] : 0;
+    bool mine = hides_card();
+    double rounded = least(g.window_radius, least(hole.w, hole.h) / 2), rim = hole.w <= 0 ? 0 : mine ? most(g.grade.v[GRADE_OUTLINE], 3) : g.grade.v[GRADE_OUTLINE];
+    uint32_t edge = mine ? 0x1668DC : 0xF2F2F2;
     for (int y = all.top; y < all.bottom; y++) {
         for (int x = all.left; x < all.right; x++) {
             double px = point_x(c, x), py = point_y(c, y), out = radius > 0 ? outside_rounded(px, py, r, radius) : -1000;
@@ -537,7 +555,7 @@ static void paint_camera(const IZCanvas *c) {
             if (in <= 0) continue;
             uint8_t *p = pixel(c, x, y);
             blend(p, camera_color(px, py, r), in);
-            if (rim > 0 && beyond <= rim) blend(p, 0xF2F2F2, 0.9 * in * between((rim - beyond) * c->scale + 0.5, 0, 1));
+            if (rim > 0 && beyond <= rim) blend(p, edge, 0.9 * in * between((rim - beyond) * c->scale + 0.5, 0, 1));
             if (line > 0) blend(p, 0xF2F2F2, 0.9 * in * between((out + line) * c->scale + 0.5, 0, 1));
         }
     }
@@ -545,9 +563,13 @@ static void paint_camera(const IZCanvas *c) {
 
 void iz_overlay_paint(const IZCanvas *canvas) {
     hold();
-    if (g.tool == TOOL_SPOTLIGHT) paint_spotlight(canvas);
-    paint_camera(canvas);
-    paint_ink(canvas);
-    if (g.tool == TOOL_LASER) paint_laser(canvas);
+    if (canvas->filmed && hides_card()) {
+        paint_camera_alone(canvas);
+    } else {
+        if (g.tool == TOOL_SPOTLIGHT) paint_spotlight(canvas);
+        paint_camera(canvas);
+        paint_ink(canvas);
+        if (g.tool == TOOL_LASER) paint_laser(canvas);
+    }
     let_go();
 }

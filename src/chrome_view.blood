@@ -324,10 +324,12 @@ priv fn draw_record(a: infinitzoom.app.App, mut v: ui.View<infinitzoom.app.Msg>)
                 v.text("title", "Record this board", head)
                 choice(mut v, "camera", "Camera", "Drag it. Right-click for shapes and looks.", !(a.face is .Off), .ToggleFace)
                 if !(a.face is .Off) { device_row(a, mut v, false) }
+                if a.face is .Card { choice(mut v, "card-private", "Card only you see", "The video gets just your camera.", a.look.card_private, .Face(.CardPrivate)) }
                 choice(mut v, "mic", "Microphone", "Record your voice with the video.", a.microphone, .ToggleMicrophone)
                 if a.microphone { device_row(a, mut v, true) }
                 if a.microphone && infinitzoom.host.hears_speech(infinitzoom.host.os()) { choice(mut v, "captions", "Captions", "Write a caption file from your voice, on this Mac.", a.captions_on, .ToggleCaptions) }
                 choice(mut v, "whole", "Include other apps", "Record the whole screen, not only this board.", a.whole_screen, .ToggleWholeScreen)
+                choice(mut v, "pointer", "Mouse pointer", "Show your pointer in the video.", !a.look.pointer_hidden, .TogglePointer)
                 choice(mut v, "opener", "Opener", "Start on a title card. Edit it like any card.", a.board.bookend(false) is .Some(_), .ToggleOpener)
                 choice(mut v, "closing", "Closing", "Stop plays an end card first. Stop again to skip.", a.board.bookend(true) is .Some(_), .ToggleClosing)
                 v.row("starts", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>

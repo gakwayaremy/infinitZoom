@@ -255,6 +255,9 @@ static uint64_t g_camera_wanted;
 static NSRect g_card;
 static double g_card_radius;
 static NSPoint g_camera_spot = {1, 0};
+static NSPanel *g_cover;
+static CALayer *g_cover_picture;
+static BOOL g_covering;
 static IZGrade g_grade = {.v = {[GRADE_ZOOM] = 1, [GRADE_SIZE] = 0.26, [GRADE_CORNERS] = 0.2, [GRADE_OUTLINE] = 3, [GRADE_MIRROR] = 1}};
 
 static BOOL camera_floats(uint64_t layout) { return layout == CAMERA_CIRCLE || layout == CAMERA_SQUARE; }
@@ -262,6 +265,9 @@ static NSRect camera_rect(uint64_t layout, NSRect room);
 static NSRect camera_room(uint64_t layout);
 static NSRect upright(NSRect r);
 static void remember_spot(void);
+static void dress_cover(void);
+
+static BOOL card_is_private(void) { return g_grade.v[GRADE_CARD_PRIVATE] > 0.5; }
 
 // What the person picked; nil means the system's own.
 static NSString *g_camera_id, *g_mic_id;
@@ -361,6 +367,7 @@ uint64_t iz_devices(uint8_t *out, size_t cap) {
     return [super hitTest:point];
 }
 - (void)cut:(NSSize)size glide:(BOOL)glide {
+    dress_cover();
     NSRect hole = [self hole];
     [self.window invalidateCursorRectsForView:self];
     [CATransaction begin];
@@ -387,14 +394,12 @@ uint64_t iz_devices(uint8_t *out, size_t cap) {
     if (!self.rim) {
         self.rim = [CAShapeLayer layer];
         self.rim.fillColor = NULL;
-        CGColorRef white = CGColorCreateGenericGray(0.95, 0.9);
-        self.rim.strokeColor = white;
-        CGColorRelease(white);
         [self.layer addSublayer:self.rim];
     }
     mask.path = around;
     self.rim.path = rounded;
-    self.rim.lineWidth = g_grade.v[GRADE_OUTLINE] * 2;
+    self.rim.strokeColor = card_is_private() ? shade(0x1668DC, 0.9) : shade(0xF2F2F2, 0.9);
+    self.rim.lineWidth = (card_is_private() ? MAX(g_grade.v[GRADE_OUTLINE], 3) : g_grade.v[GRADE_OUTLINE]) * 2;
     if (glide && before) {
         CABasicAnimation *move = [CABasicAnimation animationWithKeyPath:@"path"];
         move.fromValue = (__bridge id)before;
@@ -450,7 +455,9 @@ uint64_t iz_devices(uint8_t *out, size_t cap) {
     if (self.shown.count > 3) [self.shown removeObjectAtIndex:0];
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    self.picture.contents = (__bridge id)CVPixelBufferGetIOSurface((__bridge CVPixelBufferRef)painted);
+    id surface = (__bridge id)CVPixelBufferGetIOSurface((__bridge CVPixelBufferRef)painted);
+    self.picture.contents = surface;
+    g_cover_picture.contents = surface;
     [CATransaction commit];
 }
 - (void)resizeWithOldSuperviewSize:(NSSize)old {
@@ -656,6 +663,7 @@ void iz_camera(uint64_t layout) {
         [g_camera_panel orderOut:nil];
         g_camera_panel = nil;
         g_camera = nil;
+        dress_cover();
         return;
     }
     if (g_camera) {
@@ -718,7 +726,7 @@ typedef NS_ENUM(int, IZReel) { IZReelCounting, IZReelRolling, IZReelClosing, IZR
 @property(strong) NSMutableArray<IZPiece *> *pieces;
 @property IZReel reel;
 @property double cut, rolledAt;
-@property BOOL whole, mic, done, cancelled, stopping, again;
+@property BOOL whole, mic, pointer, done, cancelled, stopping, again;
 // Set while going live: the address, the sender, and why it stopped if it did by itself.
 @property(strong) NSString *url, *broke;
 @property(strong) IZLive *live;
@@ -727,6 +735,54 @@ typedef NS_ENUM(int, IZReel) { IZReelCounting, IZReelRolling, IZReelClosing, IZR
 
 static IZRecorder *g_recorder;
 static NSPanel *g_script_panel;
+
+static void open_cover(NSRect frame) {
+    g_cover = floating_panel(frame, NSWindowStyleMaskBorderless);
+    g_cover.level = NSNormalWindowLevel - 1;
+    g_cover.ignoresMouseEvents = YES;
+    g_cover.hasShadow = NO;
+    NSView *body = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, frame.size.width, frame.size.height)];
+    body.wantsLayer = YES;
+    body.layer.backgroundColor = shade(0x262626, 1);
+    g_cover_picture = [CALayer layer];
+    g_cover_picture.contentsGravity = kCAGravityResizeAspectFill;
+    g_cover_picture.masksToBounds = YES;
+    g_cover_picture.frame = body.bounds;
+    g_cover_picture.autoresizingMask = kCALayerWidthSizable | kCALayerHeightSizable;
+    [body.layer addSublayer:g_cover_picture];
+    g_cover.contentView = body;
+    static id follow;
+    if (follow) return;
+    follow = [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidMoveNotification
+                                                            object:iz_window()
+                                                             queue:nil
+                                                        usingBlock:^(NSNotification *note) {
+                                                            dress_cover();
+                                                        }];
+}
+
+static void close_cover(void) {
+    [g_cover orderOut:nil];
+    g_cover = nil;
+    g_cover_picture = nil;
+}
+
+// A window behind every normal one that holds only the camera. It is what gets recorded while the card is private.
+static void dress_cover(void) {
+    BOOL wanted = g_camera && g_camera_wanted == CAMERA_CARD && card_is_private();
+    if (wanted) {
+        NSRect frame = g_float_camera ? camera_room(CAMERA_CARD) : iz_window().frame;
+        if (!g_cover) open_cover(frame);
+        [g_cover setFrame:frame display:YES];
+        [g_cover orderFrontRegardless];
+    }
+    // A recording may still be reading this window, so it is only hidden until the take ends.
+    g_cover.alphaValue = wanted ? 1 : 0;
+    if (!wanted && !g_recorder) close_cover();
+    if (wanted == g_covering) return;
+    g_covering = wanted;
+    keep_camera_in_recording();
+}
 
 @implementation IZRecorder
 - (void)begin {
@@ -954,18 +1010,24 @@ static NSPanel *g_script_panel;
     return @[];
 }
 - (void)refilter {
-    if (!self.whole || !self.stream) return;
-    [SCShareableContent getShareableContentWithCompletionHandler:^(SCShareableContent *content, NSError *error) {
+    if (!self.stream) return;
+    void (^found)(SCShareableContent *, NSError *) = ^(SCShareableContent *content, NSError *error) {
         dispatch_async(dispatch_get_main_queue(), ^{
             SCContentFilter *filter = content && !self.done ? [self filterFor:content] : nil;
             if (filter) [self.stream updateContentFilter:filter completionHandler:nil];
         });
-    }];
+    };
+    if (self.whole) {
+        [SCShareableContent getShareableContentWithCompletionHandler:found];
+    } else {
+        [SCShareableContent getCurrentProcessShareableContentWithCompletionHandler:found];
+    }
 }
 - (SCContentFilter *)filterFor:(SCShareableContent *)content {
-    if (!self.whole) {
+    if (!self.whole || g_covering) {
+        NSWindow *filmed = g_covering ? g_cover : iz_window();
         for (SCWindow *w in content.windows) {
-            if (w.windowID == iz_window().windowNumber) return [[SCContentFilter alloc] initWithDesktopIndependentWindow:w];
+            if (w.windowID == filmed.windowNumber) return [[SCContentFilter alloc] initWithDesktopIndependentWindow:w];
         }
         return nil;
     }
@@ -993,7 +1055,7 @@ static NSPanel *g_script_panel;
     setup.height = (size_t)(floor(h * shrink / 2) * 2);
     setup.minimumFrameInterval = CMTimeMake(1, 60);
     setup.scalesToFit = YES;
-    setup.showsCursor = YES;
+    setup.showsCursor = self.pointer;
     setup.capturesAudio = YES;
     setup.excludesCurrentProcessAudio = NO;
     setup.captureMicrophone = self.mic;
@@ -1113,18 +1175,20 @@ static NSPanel *g_script_panel;
         g_float_camera = NO;
         place_camera();
     }
+    dress_cover();
     iz_emit_at(IZ_RECORDING, 0, 0, 0, state, text);
 }
 @end
 
 static void keep_camera_in_recording(void) { [g_recorder refilter]; }
 
-void iz_record_start(const uint8_t *path, size_t len, const uint8_t *stream, size_t stream_len, uint64_t whole, uint64_t mic) {
+void iz_record_start(const uint8_t *path, size_t len, const uint8_t *stream, size_t stream_len, uint64_t whole, uint64_t mic, uint64_t pointer) {
     if (g_recorder) return;
     IZRecorder *r = [IZRecorder new];
     r.url = stream_len ? iz_text(stream, stream_len) : nil;
     r.file = [NSURL fileURLWithPath:iz_text(path, len)];
     r.whole = whole != 0;
+    r.pointer = pointer != 0;
     g_recorder = r;
     if (r.whole) {
         CGRequestScreenCaptureAccess();
